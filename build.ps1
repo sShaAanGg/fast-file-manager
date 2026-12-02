@@ -34,7 +34,7 @@ if ($Run -and $Target -eq 'all') { throw '-Run needs a single program: add -Targ
 $programs = @(
     @{ Name = 'ffm'; Entry = 'src\main.cpp'; Dirs = @('src'); Gui = $true
        Rc = 'src\app\ffm.rc'                                   # embeds the app manifest
-       Libs = @('-ld2d1', '-ldwrite', '-lcomctl32', '-lshell32', '-ldwmapi', '-ladvapi32') },
+       Libs = @('-ld2d1', '-ldwrite', '-lcomctl32', '-lshell32', '-ldwmapi', '-ladvapi32', '-lole32', '-luuid') },
     @{ Name = 'ffm-bench'; Entry = 'tools\bench_list.cpp'; Dirs = @('src\core', 'src\fs'); Gui = $false
        Rc = $null
        Libs = @() }
