@@ -7,6 +7,7 @@ if a decision is reversed, a new record supersedes the old one and the old one's
 | #    | Decision | Status |
 |------|----------|--------|
 | [0001](0001-custom-direct2d-file-list.md) | Draw the file list ourselves with Direct2D/DirectWrite | Accepted |
+| [0002](0002-directory-loading-on-dedicated-worker-thread.md) | List folders on a dedicated worker thread, deliver results in one message | Accepted |
 
 ## Format
 
