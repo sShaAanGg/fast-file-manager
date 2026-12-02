@@ -34,6 +34,7 @@ $common = @(
     '-std=c++20',
     '-Wall', '-Wextra',
     '-municode',            # lets us use wmain() for UTF-16 command-line args
+    "-I$PSScriptRoot\src",  # includes are written relative to src/, e.g. "fs/dir_list.h"
     '-DUNICODE', '-D_UNICODE',
     '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX'
 )

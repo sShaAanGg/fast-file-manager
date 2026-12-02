@@ -3,8 +3,8 @@
 A fast, native file manager for Windows 11, written in C-style C++ against the Win32 API,
 with first-class support for WSL paths (`\\wsl.localhost\<distro>\...`).
 
-> **Status:** Milestone 1 — a command-line tool that lists a single directory and reports
-> how long it took. The GUI comes later.
+> **Status:** Milestone 1 done: a command-line tool that lists a single directory and reports
+> how long it took. The GUI is next.
 
 ## Prerequisites
 
@@ -50,11 +50,40 @@ Output goes to `build\<config>\ffm.exe`.
 
 ```powershell
 .\build\debug\ffm.exe C:\Windows\System32
-.\build\debug\ffm.exe \\wsl.localhost\Ubuntu\usr\bin
+.\build\debug\ffm.exe \\wsl.localhost\Ubuntu\usr\bin --print
 
 # or build and run in one step:
 .\build.ps1 -Run -- C:\Windows\System32
 ```
+
+Options:
+
+| Option | Effect |
+|--------|--------|
+| `--repeat N` | List the folder N times and report min/median/max (run 1 is usually a cold cache) |
+| `--print` | Print every entry (folders first, sorted by name) |
+| `--standard` | Use `FindExInfoStandard` instead of `FindExInfoBasic` (also generates 8.3 short names) |
+| `--no-large-fetch` | Don't pass `FIND_FIRST_EX_LARGE_FETCH` |
+
+Use the **release** build for timing; debug builds run under AddressSanitizer and are much slower.
+
+Sample results (release build, warm cache, median of 10 runs):
+
+| Folder | Entries | Basic + LARGE_FETCH | Standard, no LARGE_FETCH |
+|--------|---------|---------------------|--------------------------|
+| `C:\Windows\System32` | 4,827 | 1.25 ms | 1.71 ms |
+| `C:\Windows\WinSxS` | 19,327 | 8.0 ms | 37.1 ms |
+| `\\wsl.localhost\Ubuntu\usr\bin` | 1,064 | 3.1 ms | 4.2 ms |
+
+## Roadmap
+
+0. **Milestone 1 (done):** CLI directory lister with timing
+1. GUI: address bar, back/forward, details list (name, size, date)
+2. Open files with their default app
+3. Copy / move / delete / rename (via `IFileOperation`)
+4. WSL distros in a sidebar, then a helper inside WSL to bypass slow 9P access
+
+Later: tabs, thumbnails, search, shell context menu.
 
 ## Troubleshooting
 
@@ -67,6 +96,8 @@ Output goes to `build\<config>\ffm.exe`.
 ## Project layout
 
 ```
-build.ps1      build script (debug / profile / release)
-src/main.cpp   program entry point
+build.ps1           build script (debug / profile / release)
+src/main.cpp        benchmark CLI entry point
+src/core/timer.h    QueryPerformanceCounter timer
+src/fs/dir_list.*   directory enumeration (FindFirstFileExW), long-path + UNC/WSL handling
 ```
