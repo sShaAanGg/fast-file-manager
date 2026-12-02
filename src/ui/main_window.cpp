@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "ui/button.h"
+#include "ui/d2d.h"
 #include "ui/file_list.h"
 #include "ui/theme.h"
 
@@ -9,11 +11,11 @@ namespace {
 
 const wchar_t kClassName[] = L"FfmMainWindow";
 
-enum ControlId { kIdBack = 101, kIdForward, kIdUp, kIdAddress, kIdList, kIdStatus };
+enum ControlId { kIdBack = 101, kIdForward, kIdUp, kIdAddress, kIdList, kIdStatus, kIdPin };
 
 struct MainWindow {
     HWND hwnd = nullptr;
-    HWND back = nullptr, forward = nullptr, up = nullptr;
+    HWND back = nullptr, forward = nullptr, up = nullptr, pin = nullptr;
     HWND address = nullptr, list = nullptr, status = nullptr;
     MainWindowListener* listener = nullptr;
     const FolderModel* model = nullptr;
@@ -34,13 +36,14 @@ MainWindow* from_hwnd(HWND hwnd) { return hwnd ? (MainWindow*)GetWindowLongPtrW(
 
 int scale(const MainWindow* mw, int dip) { return MulDiv(dip, (int)mw->dpi, 96); }
 
-// The system UI font (Segoe UI 9 pt) at this window's DPI, applied to the native controls.
+// The system UI font (Segoe UI 9 pt) at this window's DPI, applied to the remaining native
+// controls (address box, status line).
 void update_font(MainWindow* mw) {
     NONCLIENTMETRICSW ncm = {};
     ncm.cbSize = sizeof(ncm);
     SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, mw->dpi);
     HFONT font = CreateFontIndirectW(&ncm.lfMessageFont);
-    for (HWND c : { mw->back, mw->forward, mw->up, mw->address, mw->status })
+    for (HWND c : { mw->address, mw->status })
         SendMessageW(c, WM_SETFONT, (WPARAM)font, TRUE);
     if (mw->font) DeleteObject(mw->font);
     mw->font = font;
@@ -64,16 +67,19 @@ void layout(MainWindow* mw) {
     const int status_h = mw->font_height + scale(mw, 8);
 
     int x = pad;
-    HDWP dwp = BeginDeferWindowPos(6);
+    HDWP dwp = BeginDeferWindowPos(7);
     for (HWND b : { mw->back, mw->forward, mw->up }) {
         dwp = DeferWindowPos(dwp, b, nullptr, x, pad, btn_w, bar_h, SWP_NOZORDER);
         x += btn_w + gap;
     }
     x += pad - gap;
+    // Pin toggle at the right end of the row.
+    const int pin_x = std::max(x, (int)rc.right - pad - btn_w);
+    dwp = DeferWindowPos(dwp, mw->pin, nullptr, pin_x, pad, btn_w, bar_h, SWP_NOZORDER);
     // Address box: we paint a frame (address_frame) and place the border-less EDIT inside it.
     // A single-line EDIT draws its text at the top, so it is exactly one line tall and centered.
     const int frame_h = std::min(bar_h, mw->font_height + scale(mw, 12));
-    const int frame_w = std::max(0, (int)rc.right - x - pad);
+    const int frame_w = std::max(0, pin_x - gap - x);
     mw->address_frame = { x, pad + (bar_h - frame_h) / 2, x + frame_w, pad + (bar_h - frame_h) / 2 + frame_h };
     const int inset_x = scale(mw, 8);
     dwp = DeferWindowPos(dwp, mw->address, nullptr, x + inset_x, mw->address_frame.top + (frame_h - mw->font_height) / 2,
@@ -136,15 +142,11 @@ std::wstring window_text(HWND hwnd) {
     return s;
 }
 
-HWND make_button(MainWindow* mw, HINSTANCE inst, const wchar_t* text, int id) {
-    return CreateWindowExW(0, L"BUTTON", text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                           0, 0, 0, 0, mw->hwnd, (HMENU)(INT_PTR)id, inst, nullptr);
-}
-
 bool create_children(MainWindow* mw, HINSTANCE inst) {
-    mw->back    = make_button(mw, inst, L"←", kIdBack);      // ←
-    mw->forward = make_button(mw, inst, L"→", kIdForward);   // →
-    mw->up      = make_button(mw, inst, L"↑", kIdUp);        // ↑
+    mw->back    = button_create(mw->hwnd, inst, kIdBack, icon::kBack);
+    mw->forward = button_create(mw->hwnd, inst, kIdForward, icon::kForward);
+    mw->up      = button_create(mw->hwnd, inst, kIdUp, icon::kUp);
+    mw->pin     = button_create(mw->hwnd, inst, kIdPin, icon::kStar, icon::kStarFill);
     mw->address = CreateWindowExW(0, L"EDIT", L"",
                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
                                   0, 0, 0, 0, mw->hwnd, (HMENU)(INT_PTR)kIdAddress, inst, nullptr);
@@ -152,7 +154,7 @@ bool create_children(MainWindow* mw, HINSTANCE inst) {
     mw->status  = CreateWindowExW(0, L"STATIC", L"",
                                   WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_NOPREFIX,
                                   0, 0, 0, 0, mw->hwnd, (HMENU)(INT_PTR)kIdStatus, inst, nullptr);
-    if (!mw->back || !mw->forward || !mw->up || !mw->address || !mw->list || !mw->status) return false;
+    if (!mw->back || !mw->forward || !mw->up || !mw->pin || !mw->address || !mw->list || !mw->status) return false;
 
     file_list_set_model(mw->list, mw->model);
     update_brushes(mw);
@@ -198,9 +200,6 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     // --- Theme ---
     case WM_ERASEBKGND:
         return 1;          // WM_PAINT draws everything (WS_CLIPCHILDREN keeps it off the children)
-    case WM_PRINTCLIENT:   // themed buttons ask the parent to draw what's behind their corners
-        paint_chrome(mw, (HDC)wp);
-        return 0;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd, &ps);
@@ -236,6 +235,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case kIdBack:    mw->listener->on_back(); SetFocus(mw->list); return 0;
         case kIdForward: mw->listener->on_forward(); SetFocus(mw->list); return 0;
         case kIdUp:      mw->listener->on_up(); SetFocus(mw->list); return 0;
+        case kIdPin:     mw->listener->on_toggle_pin(); return 0;
         }
         break;
     case WM_FILELIST_ACTIVATE:
@@ -351,6 +351,13 @@ void main_window_set_address(HWND main, const std::wstring& path) {
     if (MainWindow* mw = from_hwnd(main)) {
         mw->current_address = path;
         SetWindowTextW(mw->address, path.c_str());
+    }
+}
+
+void main_window_set_pin_state(HWND main, bool enabled, bool pinned) {
+    if (MainWindow* mw = from_hwnd(main)) {
+        EnableWindow(mw->pin, enabled);
+        button_set_checked(mw->pin, pinned);
     }
 }
 

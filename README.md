@@ -58,6 +58,7 @@ and how to fix build problems.
 | Back / Forward | ← / → buttons, Alt+← / Alt+→, Backspace (back), mouse side buttons |
 | Up one level | ↑ button or Alt+↑ |
 | Refresh | F5 |
+| Pin / unpin the current folder | ☆ button at the right of the address bar (not saved yet; the sidebar comes next) |
 | Scroll | Mouse wheel or scrollbar |
 
 The status line shows how long the last folder took to list and sort. The window follows your
@@ -136,7 +137,10 @@ src/core/format.*         number / size / date / error-message formatting
 src/fs/dir_list.*         directory enumeration (FindFirstFileExW), long-path + UNC/WSL handling
 src/fs/path.*             path normalize / join / parent (drive, UNC and WSL roots)
 src/model/folder_model.*  what's shown: entries, state, back/forward history, Explorer-style sort
-src/ui/d2d.*              shared Direct2D/DirectWrite setup for all custom controls
+src/model/sidebar.*       pinned folders (sidebar data)
+src/ui/d2d.*              shared Direct2D/DirectWrite setup and D2DSurface helper for all custom controls
+src/ui/button.*           icon button (Windows icon font), with hover/pressed/disabled/checked states
+src/ui/scrollbar.*        slim scrollbar that widens on hover
 src/ui/theme.*            light / dark / high-contrast palettes, following Windows
 src/ui/file_list.*        the custom Direct2D/DirectWrite file list
 src/ui/main_window.*      main window: buttons, address bar, status line, keyboard shortcuts

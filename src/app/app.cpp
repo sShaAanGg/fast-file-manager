@@ -11,6 +11,7 @@
 #include "core/format.h"
 #include "fs/path.h"
 #include "model/folder_model.h"
+#include "model/sidebar.h"
 #include "ui/main_window.h"
 
 namespace {
@@ -22,6 +23,7 @@ struct App final : MainWindowListener {
     HWND main = nullptr;
     FolderModel model;
     History history;
+    PinnedFolders pins;                 // in memory for now; saved to disk in step 3 (decision 0006)
     Loader* loader = nullptr;
 
     uint64_t generation = 0;            // incremented by every navigation (decision 0002)
@@ -37,6 +39,7 @@ struct App final : MainWindowListener {
     void on_forward() override;
     void on_up() override;
     void on_refresh() override;
+    void on_toggle_pin() override;
     void on_activate_row(size_t index) override;
     void on_app_message(UINT msg, WPARAM wp, LPARAM lp) override;
     void on_timer(UINT_PTR id) override;
@@ -107,6 +110,7 @@ void App::update_chrome(bool update_address) {
     std::wstring parent;
     main_window_set_nav_state(main, !history.back.empty(), !history.forward.empty(),
                               !model.path.empty() && path_parent(model.path, parent));
+    main_window_set_pin_state(main, model.state == FolderState::Loaded, pins_contains(pins, model.path));
 }
 
 void App::on_navigate_typed(const std::wstring& text) {
@@ -133,6 +137,13 @@ void App::on_up() {
 
 void App::on_refresh() {
     if (!model.path.empty()) navigate(model.path, NavKind::Refresh);
+}
+
+void App::on_toggle_pin() {
+    if (model.state != FolderState::Loaded) return;
+    const bool pinned = pins_toggle(pins, model.path);
+    main_window_set_pin_state(main, true, pinned);
+    main_window_set_status(main, (pinned ? L"Pinned " : L"Unpinned ") + model.path);
 }
 
 void App::on_activate_row(size_t index) {
