@@ -1,25 +1,32 @@
 #include "ui/theme.h"
 
 #include <dwmapi.h>
+#include <string.h>
 #include <wchar.h>
 
 namespace {
 
 // Windows 11 File Explorer-like colors.
 const Palette kLight = {
-    /*dark*/ false, /*high_contrast*/ false,
-    /*window_bg*/ 0xFFFFFF, /*text*/ 0x1A1A1A, /*text_dim*/ 0x6B6B6B, /*separator*/ 0xE5E5E5,
-    /*hover_bg*/ 0xE5F3FF, /*hover_text*/ 0x1A1A1A,
-    /*edit_bg*/ 0xFFFFFF, /*edit_text*/ 0x1A1A1A, /*edit_border*/ 0xD1D1D1, /*edit_border_focus*/ 0x005FB8,
-    /*folder*/ 0xF4C447, /*folder_tab*/ 0xE0A526, /*file_fill*/ 0xFFFFFF, /*file_outline*/ 0x8A9099,
+    .dark = 0, .high_contrast = 0,
+    .window_bg = 0xFFFFFF, .text = 0x1A1A1A, .text_dim = 0x6B6B6B, .separator = 0xE5E5E5,
+    .hover_bg = 0xE5F3FF, .hover_text = 0x1A1A1A, .accent = 0x005FB8,
+    .edit_bg = 0xFFFFFF, .edit_text = 0x1A1A1A, .edit_border = 0xD1D1D1,
+    .button_hover_bg = 0xF0F0F0, .button_pressed_bg = 0xE3E3E3,
+    .button_glyph = 0x1A1A1A, .button_glyph_disabled = 0xA8A8A8, .focus_ring = 0x1A1A1A,
+    .scroll_track = 0xF3F3F3, .scroll_thumb = 0x8A8A8A, .scroll_thumb_hover = 0x5F5F5F,
+    .folder = 0xF4C447, .folder_tab = 0xE0A526, .file_fill = 0xFFFFFF, .file_outline = 0x8A9099,
 };
 
 const Palette kDark = {
-    /*dark*/ true, /*high_contrast*/ false,
-    /*window_bg*/ 0x191919, /*text*/ 0xF0F0F0, /*text_dim*/ 0x9E9E9E, /*separator*/ 0x333333,
-    /*hover_bg*/ 0x2D2D2D, /*hover_text*/ 0xF0F0F0,
-    /*edit_bg*/ 0x2B2B2B, /*edit_text*/ 0xF0F0F0, /*edit_border*/ 0x3F3F3F, /*edit_border_focus*/ 0x60CDFF,
-    /*folder*/ 0xE8BA4A, /*folder_tab*/ 0xC9952B, /*file_fill*/ 0x2B2B2B, /*file_outline*/ 0x8E8E8E,
+    .dark = 1, .high_contrast = 0,
+    .window_bg = 0x191919, .text = 0xF0F0F0, .text_dim = 0x9E9E9E, .separator = 0x333333,
+    .hover_bg = 0x2D2D2D, .hover_text = 0xF0F0F0, .accent = 0x60CDFF,
+    .edit_bg = 0x2B2B2B, .edit_text = 0xF0F0F0, .edit_border = 0x3F3F3F,
+    .button_hover_bg = 0x2D2D2D, .button_pressed_bg = 0x383838,
+    .button_glyph = 0xF0F0F0, .button_glyph_disabled = 0x5C5C5C, .focus_ring = 0xF0F0F0,
+    .scroll_track = 0x262626, .scroll_thumb = 0x6E6E6E, .scroll_thumb_hover = 0xA0A0A0,
+    .folder = 0xE8BA4A, .folder_tab = 0xC9952B, .file_fill = 0x2B2B2B, .file_outline = 0x8E8E8E,
 };
 
 uint32_t sys_rgb(int index) {
@@ -28,23 +35,19 @@ uint32_t sys_rgb(int index) {
 }
 
 Palette high_contrast_palette() {
-    Palette p;
-    p.dark = false;
-    p.high_contrast = true;
-    p.window_bg = sys_rgb(COLOR_WINDOW);
-    p.text = sys_rgb(COLOR_WINDOWTEXT);
-    p.text_dim = sys_rgb(COLOR_GRAYTEXT);
-    p.separator = sys_rgb(COLOR_WINDOWTEXT);
-    p.hover_bg = sys_rgb(COLOR_HIGHLIGHT);
-    p.hover_text = sys_rgb(COLOR_HIGHLIGHTTEXT);
-    p.edit_bg = sys_rgb(COLOR_WINDOW);
-    p.edit_text = sys_rgb(COLOR_WINDOWTEXT);
-    p.edit_border = sys_rgb(COLOR_WINDOWTEXT);
-    p.edit_border_focus = sys_rgb(COLOR_HIGHLIGHT);
-    p.folder = p.folder_tab = sys_rgb(COLOR_WINDOWTEXT);   // icons in the text color
-    p.file_fill = sys_rgb(COLOR_WINDOW);
-    p.file_outline = sys_rgb(COLOR_WINDOWTEXT);
-    return p;
+    const uint32_t window = sys_rgb(COLOR_WINDOW), text = sys_rgb(COLOR_WINDOWTEXT);
+    const uint32_t highlight = sys_rgb(COLOR_HIGHLIGHT), highlight_text = sys_rgb(COLOR_HIGHLIGHTTEXT);
+    const uint32_t gray = sys_rgb(COLOR_GRAYTEXT);
+    return Palette{
+        .dark = 0, .high_contrast = 1,
+        .window_bg = window, .text = text, .text_dim = gray, .separator = text,
+        .hover_bg = highlight, .hover_text = highlight_text, .accent = highlight,
+        .edit_bg = window, .edit_text = text, .edit_border = text,
+        .button_hover_bg = highlight, .button_pressed_bg = highlight,
+        .button_glyph = text, .button_glyph_disabled = gray, .focus_ring = text,
+        .scroll_track = window, .scroll_thumb = text, .scroll_thumb_hover = highlight,
+        .folder = text, .folder_tab = text, .file_fill = window, .file_outline = text,   // icons in the text color
+    };
 }
 
 bool high_contrast_on() {
@@ -65,16 +68,6 @@ bool apps_use_dark_theme() {
     return light == 0;
 }
 
-// Field by field (memcmp would also compare the padding after the two bools).
-bool same(const Palette& a, const Palette& b) {
-    return a.dark == b.dark && a.high_contrast == b.high_contrast &&
-           a.window_bg == b.window_bg && a.text == b.text && a.text_dim == b.text_dim &&
-           a.separator == b.separator && a.hover_bg == b.hover_bg && a.hover_text == b.hover_text &&
-           a.edit_bg == b.edit_bg && a.edit_text == b.edit_text && a.edit_border == b.edit_border &&
-           a.edit_border_focus == b.edit_border_focus && a.folder == b.folder &&
-           a.folder_tab == b.folder_tab && a.file_fill == b.file_fill && a.file_outline == b.file_outline;
-}
-
 Palette g_palette;
 bool g_loaded = false;
 
@@ -87,7 +80,7 @@ const Palette& theme() {
 
 bool theme_reload() {
     Palette p = high_contrast_on() ? high_contrast_palette() : (apps_use_dark_theme() ? kDark : kLight);
-    bool changed = !g_loaded || !same(p, g_palette);
+    bool changed = !g_loaded || memcmp(&p, &g_palette, sizeof(p)) != 0;   // safe: no padding
     g_palette = p;
     g_loaded = true;
     return changed;

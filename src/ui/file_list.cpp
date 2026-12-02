@@ -3,11 +3,11 @@
 #include <windowsx.h>
 
 #include <algorithm>
-#include <climits>
 #include <string>
 
 #include "core/format.h"
 #include "ui/d2d.h"
+#include "ui/scrollbar.h"
 #include "ui/theme.h"
 
 namespace {
@@ -34,22 +34,15 @@ struct Shared {
 } g;
 
 struct FileList {
-    HWND hwnd = nullptr;
+    D2DSurface surface;
+    HWND scrollbar = nullptr;   // our own scrollbar (decision 0004), a child of the list
     const FolderModel* model = nullptr;
-
-    // Device-dependent resources: recreated if the GPU device is lost.
-    ID2D1HwndRenderTarget* rt = nullptr;
-    ID2D1SolidColorBrush* brush = nullptr;
-
-    UINT dpi = 96;
-    int scroll = 0;          // DIPs from the top of the rows
-    int hover = -1;          // row under the mouse, or -1
+    int scroll = 0;             // DIPs from the top of the rows
+    int hover = -1;             // row under the mouse, or -1
     bool tracking_leave = false;
 };
 
 FileList* from_hwnd(HWND hwnd) { return (FileList*)GetWindowLongPtrW(hwnd, GWLP_USERDATA); }
-
-// --- Shared resources -----------------------------------------------------------
 
 bool init_shared() {
     if (g.text) return true;
@@ -62,12 +55,8 @@ bool init_shared() {
 
 // --- Geometry --------------------------------------------------------------------
 
-float px_to_dip(const FileList* fl, int px) { return px * 96.0f / (float)fl->dpi; }
-
 int view_height(const FileList* fl) {   // visible height of the rows area, DIPs
-    RECT rc;
-    GetClientRect(fl->hwnd, &rc);
-    return std::max(0, (int)(px_to_dip(fl, rc.bottom) - kHeaderH));
+    return std::max(0, (int)(surface_size_dip(fl->surface).height - kHeaderH));
 }
 
 bool rows_visible(const FileList* fl) {
@@ -80,10 +69,18 @@ int content_height(const FileList* fl) { return row_count(fl) * (int)kRowH; }
 
 int max_scroll(const FileList* fl) { return std::max(0, content_height(fl) - view_height(fl)); }
 
+bool scrollbar_needed(const FileList* fl) { return content_height(fl) > view_height(fl); }
+
+// Width available to the columns: the scrollbar's strip is reserved only while it's shown.
+float content_width(const FileList* fl) {
+    float w = surface_size_dip(fl->surface).width;
+    return scrollbar_needed(fl) ? w - kScrollbarWidthDip : w;
+}
+
 // Row under a client-area point (pixels), or -1.
-int hit_test(const FileList* fl, int y_px) {
-    float y = px_to_dip(fl, y_px);
-    if (y < kHeaderH) return -1;
+int hit_test(const FileList* fl, int x_px, int y_px) {
+    float x = surface_dip(fl->surface, x_px), y = surface_dip(fl->surface, y_px);
+    if (y < kHeaderH || x >= content_width(fl)) return -1;
     int row = (int)((y - kHeaderH + fl->scroll) / kRowH);
     return (row >= 0 && row < row_count(fl)) ? row : -1;
 }
@@ -106,110 +103,72 @@ Columns columns(float width) {
 
 // --- Scrolling -------------------------------------------------------------------
 
+// Clamps the scroll position, places the scrollbar along the right edge below the header,
+// and tells it the current range.
 void update_scrollbar(FileList* fl) {
     fl->scroll = std::clamp(fl->scroll, 0, max_scroll(fl));
-    SCROLLINFO si = {};
-    si.cbSize = sizeof(si);
-    si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
-    si.nMin = 0;
-    si.nMax = std::max(0, content_height(fl) - 1);
-    si.nPage = (UINT)view_height(fl);
-    si.nPos = fl->scroll;
-    SetScrollInfo(fl->hwnd, SB_VERT, &si, TRUE);   // hides itself when everything fits
+    RECT rc;
+    GetClientRect(fl->surface.hwnd, &rc);
+    const int w = surface_px(fl->surface, kScrollbarWidthDip);
+    const int top = surface_px(fl->surface, kHeaderH);
+    SetWindowPos(fl->scrollbar, nullptr, rc.right - w, top, w, std::max(0, (int)rc.bottom - top),
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    scrollbar_set(fl->scrollbar, content_height(fl), view_height(fl), fl->scroll);
 }
 
 void scroll_to(FileList* fl, int y) {
     y = std::clamp(y, 0, max_scroll(fl));
     if (y == fl->scroll) return;
     fl->scroll = y;
-    update_scrollbar(fl);
-    InvalidateRect(fl->hwnd, nullptr, FALSE);
+    scrollbar_set(fl->scrollbar, content_height(fl), view_height(fl), fl->scroll);
+    InvalidateRect(fl->surface.hwnd, nullptr, FALSE);
 }
 
 // --- Drawing ---------------------------------------------------------------------
 
-void discard_device_resources(FileList* fl) {
-    safe_release(fl->brush);
-    safe_release(fl->rt);
-}
-
-bool create_device_resources(FileList* fl) {
-    if (fl->rt) return true;
-    RECT rc;
-    GetClientRect(fl->hwnd, &rc);
-    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
-        D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(), (float)fl->dpi, (float)fl->dpi);
-    D2D1_HWND_RENDER_TARGET_PROPERTIES hprops =
-        D2D1::HwndRenderTargetProperties(fl->hwnd, D2D1::SizeU(rc.right, rc.bottom));
-    if (FAILED(d2d_factory()->CreateHwndRenderTarget(props, hprops, &fl->rt))) return false;
-    if (FAILED(fl->rt->CreateSolidColorBrush(d2d_color(theme().text), &fl->brush))) {
-        discard_device_resources(fl);
-        return false;
-    }
-    return true;
-}
-
-void draw_text(FileList* fl, const std::wstring& s, IDWriteTextFormat* format,
-               float left, float top, float right, float bottom, D2D1_COLOR_F color) {
-    if (right <= left || s.empty()) return;
-    fl->brush->SetColor(color);
-    fl->rt->DrawText(s.c_str(), (UINT32)s.size(), format, D2D1::RectF(left, top, right, bottom),
-                     fl->brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
-}
-
-void fill_rect(FileList* fl, D2D1_RECT_F r, D2D1_COLOR_F color) {
-    fl->brush->SetColor(color);
-    fl->rt->FillRectangle(r, fl->brush);
-}
-
-void draw_icon(FileList* fl, float x, float yc, bool dir, float alpha) {
+void draw_icon(D2DSurface& s, float x, float yc, bool dir, float alpha) {
     const Palette& t = theme();
     if (dir) {   // folder: a tab plus a body
-        fl->brush->SetColor(d2d_color(t.folder_tab, alpha));
-        fl->rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, yc - 7, x + 7, yc - 3), 1, 1), fl->brush);
-        fl->brush->SetColor(d2d_color(t.folder, alpha));
-        fl->rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, yc - 5, x + kIcon, yc + 6), 1.5f, 1.5f), fl->brush);
+        surface_fill_rounded(s, D2D1::RectF(x, yc - 7, x + 7, yc - 3), 1, t.folder_tab, alpha);
+        surface_fill_rounded(s, D2D1::RectF(x, yc - 5, x + kIcon, yc + 6), 1.5f, t.folder, alpha);
     } else {     // file: a page with an outline
         D2D1_ROUNDED_RECT page = D2D1::RoundedRect(D2D1::RectF(x + 2.5f, yc - 7.5f, x + 13.5f, yc + 7.5f), 1, 1);
-        fl->brush->SetColor(d2d_color(t.file_fill, alpha));
-        fl->rt->FillRoundedRectangle(page, fl->brush);
-        fl->brush->SetColor(d2d_color(t.file_outline, alpha));
-        fl->rt->DrawRoundedRectangle(page, fl->brush, 1.0f);
+        s.brush->SetColor(d2d_color(t.file_fill, alpha));
+        s.rt->FillRoundedRectangle(page, s.brush);
+        s.brush->SetColor(d2d_color(t.file_outline, alpha));
+        s.rt->DrawRoundedRectangle(page, s.brush, 1.0f);
     }
 }
 
-void draw_message(FileList* fl, const std::wstring& text, float width) {
-    draw_text(fl, text, g.message, kPadX, kHeaderH + 24, width - kPadX, kHeaderH + 200,
-              d2d_color(theme().text_dim));
+void draw_message(D2DSurface& s, const std::wstring& text, float width) {
+    surface_text(s, text, g.message, D2D1::RectF(kPadX, kHeaderH + 24, width - kPadX, kHeaderH + 200), theme().text_dim);
 }
 
 void paint(FileList* fl) {
-    if (!create_device_resources(fl)) return;
-    ID2D1HwndRenderTarget* rt = fl->rt;
+    D2DSurface& s = fl->surface;
+    if (!surface_begin(s)) return;
     const Palette& t = theme();
-    rt->BeginDraw();
-    rt->SetTransform(D2D1::Matrix3x2F::Identity());
-    rt->Clear(d2d_color(t.window_bg));
+    s.rt->Clear(d2d_color(t.window_bg));
 
-    D2D1_SIZE_F size = rt->GetSize();   // DIPs
-    Columns col = columns(size.width);
-    const D2D1_COLOR_F dim_color = d2d_color(t.text_dim);
+    const D2D1_SIZE_F size = surface_size_dip(s);
+    const float width = content_width(fl);
+    const Columns col = columns(width);
 
     // Header (fixed; doesn't scroll).
-    draw_text(fl, L"Name", g.text, col.icon_x, 0, col.name_r, kHeaderH, dim_color);
-    draw_text(fl, L"Date modified", g.text, col.date_x, 0, col.date_r, kHeaderH, dim_color);
-    draw_text(fl, L"Size", g.right, col.size_x, 0, col.size_r, kHeaderH, dim_color);
-    fill_rect(fl, D2D1::RectF(0, kHeaderH - 1, size.width, kHeaderH), d2d_color(t.separator));
+    surface_text(s, L"Name", g.text, D2D1::RectF(col.icon_x, 0, col.name_r, kHeaderH), t.text_dim);
+    surface_text(s, L"Date modified", g.text, D2D1::RectF(col.date_x, 0, col.date_r, kHeaderH), t.text_dim);
+    surface_text(s, L"Size", g.right, D2D1::RectF(col.size_x, 0, col.size_r, kHeaderH), t.text_dim);
+    surface_fill(s, D2D1::RectF(0, kHeaderH - 1, size.width, kHeaderH), t.separator);
 
-    rt->PushAxisAlignedClip(D2D1::RectF(0, kHeaderH, size.width, size.height), D2D1_ANTIALIAS_MODE_ALIASED);
+    s.rt->PushAxisAlignedClip(D2D1::RectF(0, kHeaderH, width, size.height), D2D1_ANTIALIAS_MODE_ALIASED);
     const FolderModel* m = fl->model;
     if (m && m->show_loading) {
-        draw_message(fl, L"Loading…", size.width);
+        draw_message(s, L"Loading…", width);
     } else if (m && m->state == FolderState::Error) {
-        draw_message(fl, L"Can't open “" + m->error_path + L"”\n\n" + format_win32_error(m->error) +
-                         L" (" + std::to_wstring(m->error) + L")", size.width);
+        draw_message(s, L"Can't open “" + m->error_path + L"”\n\n" + format_win32_error(m->error) +
+                            L" (" + std::to_wstring(m->error) + L")", width);
     } else if (m && m->state == FolderState::Loaded && m->entries.empty()) {
-        draw_message(fl, L"This folder is empty.", size.width);
+        draw_message(s, L"This folder is empty.", width);
     } else if (rows_visible(fl)) {
         const int n = (int)m->entries.size();
         int first = fl->scroll / (int)kRowH;
@@ -218,25 +177,22 @@ void paint(FileList* fl) {
             const FileEntry& e = m->entries[i];
             const bool dir = entry_is_dir(e);
             const bool hidden = (e.attrs & FILE_ATTRIBUTE_HIDDEN) != 0;
-
             const bool hovered = i == fl->hover;
-            if (hovered) fill_rect(fl, D2D1::RectF(0, y, size.width, y + kRowH), d2d_color(t.hover_bg));
-            draw_icon(fl, col.icon_x, y + kRowH / 2, dir, hidden ? 0.5f : 1.0f);
+
+            if (hovered) surface_fill(s, D2D1::RectF(0, y, width, y + kRowH), t.hover_bg);
+            draw_icon(s, col.icon_x, y + kRowH / 2, dir, hidden ? 0.5f : 1.0f);
 
             // In high contrast, hovered text must use the highlight-text color; elsewhere hover_text == text.
-            const D2D1_COLOR_F name_color = d2d_color(hovered ? t.hover_text : (hidden ? t.text_dim : t.text));
-            const D2D1_COLOR_F info_color = d2d_color(hovered && t.high_contrast ? t.hover_text : t.text_dim);
-            draw_text(fl, e.name, g.text, col.name_x, y, col.name_r, y + kRowH, name_color);
-            draw_text(fl, format_filetime(e.mtime), g.text, col.date_x, y, col.date_r, y + kRowH, info_color);
-            if (!dir) draw_text(fl, format_size_kb(e.size), g.right, col.size_x, y, col.size_r, y + kRowH, info_color);
+            const uint32_t name_color = hovered ? t.hover_text : (hidden ? t.text_dim : t.text);
+            const uint32_t info_color = hovered && t.high_contrast ? t.hover_text : t.text_dim;
+            surface_text(s, e.name, g.text, D2D1::RectF(col.name_x, y, col.name_r, y + kRowH), name_color);
+            surface_text(s, format_filetime(e.mtime), g.text, D2D1::RectF(col.date_x, y, col.date_r, y + kRowH), info_color);
+            if (!dir)
+                surface_text(s, format_size_kb(e.size), g.right, D2D1::RectF(col.size_x, y, col.size_r, y + kRowH), info_color);
         }
     }
-    rt->PopAxisAlignedClip();
-
-    if (rt->EndDraw() == D2DERR_RECREATE_TARGET) {   // GPU device lost: rebuild next paint
-        discard_device_resources(fl);
-        InvalidateRect(fl->hwnd, nullptr, FALSE);
-    }
+    s.rt->PopAxisAlignedClip();
+    surface_end(s);
 }
 
 // --- Window procedure -------------------------------------------------------------
@@ -244,16 +200,17 @@ void paint(FileList* fl) {
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     FileList* fl = from_hwnd(hwnd);
     switch (msg) {
-    case WM_NCCREATE: {
+    case WM_NCCREATE:
         fl = new FileList();
-        fl->hwnd = hwnd;
-        fl->dpi = GetDpiForWindow(hwnd);
+        surface_init(fl->surface, hwnd);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)fl);
         break;
-    }
+    case WM_CREATE:
+        fl->scrollbar = scrollbar_create(hwnd, ((CREATESTRUCTW*)lp)->hInstance, 1);
+        return fl->scrollbar ? 0 : -1;
     case WM_NCDESTROY:
         if (fl) {
-            discard_device_resources(fl);
+            surface_release(fl->surface);
             delete fl;
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         }
@@ -269,43 +226,19 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_SIZE:
-        if (fl->rt) fl->rt->Resize(D2D1::SizeU(LOWORD(lp), HIWORD(lp)));
+        surface_resize(fl->surface);
         update_scrollbar(fl);
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     case WM_DPICHANGED_AFTERPARENT:
-        fl->dpi = GetDpiForWindow(hwnd);
-        if (fl->rt) fl->rt->SetDpi((float)fl->dpi, (float)fl->dpi);
+        surface_dpi_changed(fl->surface);
         update_scrollbar(fl);
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
-    case WM_SYSCOLORCHANGE:
-    case WM_SETTINGCHANGE:
-        InvalidateRect(hwnd, nullptr, FALSE);
-        break;
 
-    case WM_VSCROLL: {
-        int y = fl->scroll;
-        switch (LOWORD(wp)) {
-        case SB_LINEUP:   y -= (int)kRowH; break;
-        case SB_LINEDOWN: y += (int)kRowH; break;
-        case SB_PAGEUP:   y -= view_height(fl); break;
-        case SB_PAGEDOWN: y += view_height(fl); break;
-        case SB_TOP:      y = 0; break;
-        case SB_BOTTOM:   y = INT_MAX; break;
-        case SB_THUMBTRACK:
-        case SB_THUMBPOSITION: {
-            SCROLLINFO si = {};
-            si.cbSize = sizeof(si);
-            si.fMask = SIF_TRACKPOS;   // 32-bit position (the HIWORD of wParam is only 16-bit)
-            GetScrollInfo(hwnd, SB_VERT, &si);
-            y = si.nTrackPos;
-            break;
-        }
-        }
-        scroll_to(fl, y);
+    case WM_SCROLLBAR_SCROLL:
+        scroll_to(fl, (int)wp);
         return 0;
-    }
     case WM_MOUSEWHEEL: {
         UINT lines = 3;
         SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
@@ -320,7 +253,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
             fl->tracking_leave = TrackMouseEvent(&tme);
         }
-        int row = hit_test(fl, GET_Y_LPARAM(lp));
+        int row = hit_test(fl, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
         if (row != fl->hover) {
             fl->hover = row;
             InvalidateRect(hwnd, nullptr, FALSE);
@@ -338,7 +271,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetFocus(hwnd);
         return 0;
     case WM_LBUTTONDBLCLK: {
-        int row = hit_test(fl, GET_Y_LPARAM(lp));
+        int row = hit_test(fl, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
         if (row >= 0) SendMessageW(GetParent(hwnd), WM_FILELIST_ACTIVATE, (WPARAM)row, 0);
         return 0;
     }
@@ -362,7 +295,8 @@ HWND file_list_create(HWND parent, HINSTANCE inst, int control_id) {
         if (!RegisterClassExW(&wc)) return nullptr;
         registered = true;
     }
-    return CreateWindowExW(0, kClassName, L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP,
+    // WS_CLIPCHILDREN: our drawing must not cover the scrollbar child.
+    return CreateWindowExW(0, kClassName, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN,
                            0, 0, 0, 0, parent, (HMENU)(INT_PTR)control_id, inst, nullptr);
 }
 

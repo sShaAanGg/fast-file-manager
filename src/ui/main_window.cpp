@@ -113,7 +113,7 @@ void paint_chrome(MainWindow* mw, HDC dc) {
     const RECT& f = mw->address_frame;
     if (f.right <= f.left) return;
     HPEN pen = CreatePen(PS_SOLID, mw->address_focused ? scale(mw, 2) : 1,
-                         theme_colorref(mw->address_focused ? t.edit_border_focus : t.edit_border));
+                         theme_colorref(mw->address_focused ? t.accent : t.edit_border));
     HGDIOBJ old_pen = SelectObject(dc, pen);
     HGDIOBJ old_brush = SelectObject(dc, mw->edit_brush);
     const int r = scale(mw, 8);
