@@ -29,7 +29,7 @@ Three rules worth remembering:
 
 What the script does, in order:
 
-1. Finds `clang++` on PATH, or falls back to `C:\Development\llvm-mingw-*\bin`.
+1. Finds `clang++` (see the README's Prerequisites).
 2. Compiles every `src\**\*.cpp` in a single compiler call (there is no incremental build yet; the
    project is small enough that a full build takes a couple of seconds).
 3. Writes `build\<config>\ffm.exe` (+ `ffm.pdb` for debug and profile).
@@ -210,12 +210,13 @@ matter when investigating slow WSL folders, where the time is spent waiting rath
 
 ### Benchmarking
 
-- `--repeat N` prints every run plus min/median/max. **Report the median**: the minimum is
-  over-optimistic and the maximum is usually a hiccup somewhere else on the machine.
+- **Report the median** from `--repeat`: the minimum is over-optimistic and the maximum is usually
+  a hiccup somewhere else on the machine.
 - **Run 1 is often a "cold" read**: the folder isn't in the OS file cache yet, so it is slower,
   especially on WSL paths (about 50 ms cold vs 3 ms warm for `/usr/bin`). Users feel cold reads too,
   so look at both.
-- Compare API options with `--standard` and `--no-large-fetch` (see the README for sample numbers).
+- Compare API options with `--standard` and `--no-large-fetch` (the README lists the options and
+  sample numbers).
 - Close heavy programs while benchmarking, and compare numbers taken on the same machine only.
 
 ### Shipping
