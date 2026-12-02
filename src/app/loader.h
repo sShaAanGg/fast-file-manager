@@ -24,7 +24,8 @@ constexpr UINT WM_APP_LOAD_RESULT = WM_APP + 1;
 
 struct LoadResult {
     uint64_t generation = 0;
-    std::wstring path;
+    std::wstring path;                // for a WSL-home request: the resolved home (or the root, on failure)
+    std::wstring wsl_home_distro;     // set for a WSL-home request (decision 0006)
     std::vector<FileEntry> entries;   // sorted (sort_entries)
     DWORD error = ERROR_SUCCESS;
     bool is_final = true;             // always true for now; reserved for chunked delivery (0002)
@@ -39,6 +40,11 @@ Loader* loader_start(HWND notify);
 
 // Asks for `path` to be listed. `generation` must increase with every call.
 void loader_request(Loader* loader, const std::wstring& path, uint64_t generation);
+
+// Asks for a WSL distro's home folder: find it in the distro's /etc/passwd (booting the
+// distro if needed), then list it. The result's `path` is the resolved home.
+void loader_request_wsl_home(Loader* loader, const std::wstring& root, const std::wstring& distro, uint32_t uid,
+                             uint64_t generation);
 
 // Stops the worker. Waits at most ~500 ms: if the worker is stuck in a system call
 // that ignores cancellation, it is abandoned (the process is exiting anyway).
