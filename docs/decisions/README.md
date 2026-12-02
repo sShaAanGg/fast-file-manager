@@ -9,6 +9,9 @@ if a decision is reversed, a new record supersedes the old one and the old one's
 | [0001](0001-custom-direct2d-file-list.md) | Draw the file list ourselves with Direct2D/DirectWrite | Accepted |
 | [0002](0002-directory-loading-on-dedicated-worker-thread.md) | List folders on a dedicated worker thread, deliver results in one message | Accepted |
 | [0003](0003-layered-module-layout.md) | Organize the code in layers with one-way dependencies | Accepted |
+| [0004](0004-dark-theme-follow-windows-custom-drawn-controls.md) | Follow the Windows app theme; draw every control ourselves | Accepted |
+| [0005](0005-custom-controls-as-child-windows.md) | Build custom controls as one child window each | Accepted |
+| [0006](0006-sidebar-pinned-folders-and-wsl.md) | Sidebar with pinned folders and WSL distros | Accepted |
 
 ## Format
 
