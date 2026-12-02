@@ -1,14 +1,14 @@
-// Milestone 1: directory listing benchmark CLI.
+// ffm-bench: directory listing benchmark CLI (Milestone 1).
 //
-// Usage: ffm.exe <directory> [options]
+// Usage: ffm-bench.exe <directory> [options]
 //   --standard        use FindExInfoStandard instead of FindExInfoBasic
 //   --no-large-fetch  don't pass FIND_FIRST_EX_LARGE_FETCH
 //   --repeat N        list N times and report each run (first run is usually "cold")
 //   --print           print every entry
 //
 // Examples:
-//   ffm.exe C:\Windows\System32 --repeat 5
-//   ffm.exe \\wsl.localhost\Ubuntu\usr\bin --standard --no-large-fetch
+//   ffm-bench.exe C:\Windows\System32 --repeat 5
+//   ffm-bench.exe \\wsl.localhost\Ubuntu\usr\bin --standard --no-large-fetch
 
 #include <windows.h>
 #include <fcntl.h>

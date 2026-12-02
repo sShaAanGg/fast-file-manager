@@ -19,21 +19,30 @@ Three rules worth remembering:
 ## build.ps1 reference
 
 ```powershell
-.\build.ps1 [-Config debug|profile|release] [-Run [-- <args for ffm.exe>]]
+.\build.ps1 [-Config debug|profile|release] [-Target all|ffm|ffm-bench] [-Run [--] <args>]
 ```
 
 | Parameter | Default | Meaning |
 |-----------|---------|---------|
 | `-Config` | `debug` | Which build to produce |
-| `-Run`    | off     | Run `ffm.exe` after a successful build; everything after `--` is passed to it |
+| `-Target` | `all`   | Which program to build |
+| `-Run`    | off     | Run the program after a successful build (needs a single `-Target`); the remaining arguments are passed to it. A `--` before them is optional |
+
+The programs:
+
+| Program | Entry point | Built from | What it is |
+|---------|-------------|------------|------------|
+| `ffm.exe` | `src\main.cpp` | all of `src\` | The file manager (GUI). Skipped until `src\main.cpp` exists |
+| `ffm-bench.exe` | `tools\bench_list.cpp` | `src\core`, `src\fs` | Directory listing benchmark (command line) |
 
 What the script does, in order:
 
 1. Finds `clang++` (see the README's Prerequisites).
-2. Compiles every `src\**\*.cpp` in a single compiler call (there is no incremental build yet; the
-   project is small enough that a full build takes a couple of seconds).
-3. Writes `build\<config>\ffm.exe` (+ `ffm.pdb` for debug and profile).
-4. For debug only, copies the runtime DLLs next to the exe (see below).
+2. For each program, compiles its entry point plus its source folders in a single compiler call
+   (there is no incremental build yet; the project is small enough that a full build takes a couple
+   of seconds).
+3. Writes `build\<config>\<program>.exe` (+ `<program>.pdb` for debug and profile).
+4. For debug only, copies the runtime DLLs next to the exes (see below).
 
 Each config has its own folder, so building one never overwrites another. To start clean, delete
 the `build` folder.
@@ -59,21 +68,20 @@ and ignores the PDB. Emitting both keeps both kinds of tools working.
 ## debug: finding bugs
 
 ```powershell
-.\build.ps1 -Run -- C:\Windows\System32
+.\build.ps1 -Target ffm-bench -Run -- C:\Windows\System32
 ```
 
 The `build\debug` folder contains:
 
 ```
-ffm.exe
-ffm.pdb
+ffm-bench.exe, ffm-bench.pdb          (and ffm.exe, ffm.pdb once the GUI exists)
 libclang_rt.asan_dynamic-x86_64.dll   AddressSanitizer runtime
 libc++.dll                            C++ standard library (needed by the ASan runtime)
 libunwind.dll                         stack unwinding (needed by libc++)
 ```
 
-Keep these files together. If you copy `ffm.exe` elsewhere on its own, it exits immediately with code
-`-1073741515` (`0xC0000135`, "DLL not found").
+Keep these files together. If you copy a debug exe elsewhere on its own, it exits immediately with
+code `-1073741515` (`0xC0000135`, "DLL not found").
 
 ### Reading an AddressSanitizer report
 
@@ -113,7 +121,7 @@ threads.
 `lldb` ships with llvm-mingw. It works like the IntelliJ debugger, but from the command line:
 
 ```powershell
-lldb build\debug\ffm.exe -- C:\Windows
+lldb build\debug\ffm-bench.exe -- C:\Windows
 ```
 
 | lldb command | Short | What it does | IntelliJ equivalent |
@@ -152,7 +160,7 @@ Things that can trip you up:
 
 This build is optimized like release (so the profile reflects reality) but keeps:
 
-- **`ffm.pdb`**, so the profiler can show function names and source lines instead of raw addresses;
+- **the `.pdb` file**, so the profiler can show function names and source lines instead of raw addresses;
 - **frame pointers** (`-fno-omit-frame-pointer`), so the profiler can walk the call stack reliably
   and show *who called* the slow function.
 
@@ -162,20 +170,20 @@ A sampling profiler checks what the program is doing about every 1 ms. Listing a
 1–8 ms, which is far too short to say anything useful. Make the workload run for at least a few seconds:
 
 ```powershell
-.\build\profile\ffm.exe C:\Windows\WinSxS --repeat 500
+.\build\profile\ffm-bench.exe C:\Windows\WinSxS --repeat 500
 ```
 
 ### Option 1: Very Sleepy (simplest, no admin needed)
 
 1. Download Very Sleepy (portable zip) and unzip it anywhere.
-2. **File → Launch…**, choose `build\profile\ffm.exe`, set the arguments (e.g.
+2. **File → Launch…**, choose `build\profile\ffm-bench.exe`, set the arguments (e.g.
    `C:\Windows\WinSxS --repeat 500`) and the working folder.
 3. When the program finishes, the results open. Sort by **Inclusive** time to see which function
    (including everything it calls) costs the most, or by **Exclusive** time to see where the CPU is
    actually spent.
 4. Double-click a function to see the time per source line.
 
-Very Sleepy finds `ffm.pdb` automatically because it sits next to `ffm.exe`.
+Very Sleepy finds the `.pdb` automatically because it sits next to the `.exe`.
 
 ### Option 2: WPR + WPA (built into Windows, most powerful)
 
@@ -184,7 +192,7 @@ Analyzer" in the Microsoft Store. **WPR needs an elevated (administrator) termin
 
 ```powershell
 wpr -start CPU                       # start recording (whole system)
-.\build\profile\ffm.exe C:\Windows\WinSxS --repeat 500
+.\build\profile\ffm-bench.exe C:\Windows\WinSxS --repeat 500
 wpr -stop C:\temp\ffm.etl            # stop and save the trace
 ```
 
@@ -193,7 +201,7 @@ Then in WPA:
 1. Open `ffm.etl`.
 2. **Trace → Configure Symbol Paths:** add `C:\Projects\fast-file-manager\build\profile`.
 3. **Trace → Load Symbols.**
-4. In the graph explorer, open **Computation → CPU Usage (Sampled)**, filter to `ffm.exe`, and
+4. In the graph explorer, open **Computation → CPU Usage (Sampled)**, filter to your program (e.g. `ffm-bench.exe`), and
    expand the **Stack** column.
 
 WPA can also show disk and file-system activity (add the `FileIO` profile to `wpr -start`). That will
@@ -205,7 +213,7 @@ matter when investigating slow WSL folders, where the time is spent waiting rath
 
 ```powershell
 .\build.ps1 -Config release
-.\build\release\ffm.exe C:\Windows\WinSxS --repeat 10
+.\build\release\ffm-bench.exe C:\Windows\WinSxS --repeat 10
 ```
 
 ### Benchmarking
@@ -221,7 +229,7 @@ matter when investigating slow WSL folders, where the time is spent waiting rath
 
 ### Shipping
 
-`build\release\ffm.exe` is a single file. The C++ runtime is linked in, and the only DLLs it needs
+Each release exe is a single file. The C++ runtime is linked in, and the only DLLs it needs
 (the `api-ms-win-crt-*` Universal C Runtime and `KERNEL32`) are part of every Windows 10/11 install.
 Copy the exe anywhere and it runs. There's no PDB, so if you need to investigate a problem a user hit,
 reproduce it with a profile build.
@@ -234,7 +242,7 @@ reproduce it with a profile build.
 |---|---|---|
 | Exit code `-1073741515` (`0xC0000135`) | A DLL next to the debug exe is missing | Rebuild with `build.ps1`, or keep the debug exe with its DLLs |
 | lldb says `Breakpoint 1: no locations (pending)` | Exe built without DWARF (an old build, or a manual `clang` call with only `-gcodeview`) | Rebuild with `build.ps1` |
-| Profiler shows addresses or `ffm.exe!0x…` instead of names | PDB missing or from a different build | Rebuild the profile config; keep `ffm.exe` and `ffm.pdb` together |
+| Profiler shows addresses or `ffm-bench.exe!0x…` instead of names | PDB missing or from a different build | Rebuild the profile config; keep each `.exe` and its `.pdb` together |
 | Profiler shows almost nothing | The run was too short | Use `--repeat` so the run lasts several seconds |
 | `wpr` says access denied | WPR needs admin | Use an elevated terminal, or use Very Sleepy instead |
 | Timing numbers jump around a lot | Cold cache, other programs, or a debug build | Use release, `--repeat 10`, look at the median |

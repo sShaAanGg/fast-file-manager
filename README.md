@@ -33,21 +33,22 @@ admin rights needed.
 From the project root, in PowerShell:
 
 ```powershell
-.\build.ps1        # debug build -> build\debug\ffm.exe
+.\build.ps1        # debug build of all programs -> build\debug\
 ```
 
-There are three builds (`debug`, `profile`, `release`). **[docs/BUILDS.md](docs/BUILDS.md)** explains
+There are two programs (`ffm.exe`, the file manager, arrives with Milestone 2; `ffm-bench.exe`, the
+listing benchmark) and three builds (`debug`, `profile`, `release`). **[docs/BUILDS.md](docs/BUILDS.md)** explains
 when to use each one, how to read AddressSanitizer reports, how to debug with lldb, how to profile,
 and how to fix build problems.
 
 ## Run
 
 ```powershell
-.\build\debug\ffm.exe C:\Windows\System32
-.\build\debug\ffm.exe \\wsl.localhost\Ubuntu\usr\bin --print
+.\build\debug\ffm-bench.exe C:\Windows\System32
+.\build\debug\ffm-bench.exe \\wsl.localhost\Ubuntu\usr\bin --print
 ```
 
-`ffm.exe <directory> [options]`:
+`ffm-bench.exe <directory> [options]`:
 
 | Option | Effect |
 |--------|--------|
@@ -88,8 +89,13 @@ Problems with the built program (missing DLLs, debugger, profiler) are covered i
 ## Project layout
 
 ```
-build.ps1           build script (debug / profile / release)
-src/main.cpp        benchmark CLI entry point
-src/core/timer.h    QueryPerformanceCounter timer
-src/fs/dir_list.*   directory enumeration (FindFirstFileExW), long-path + UNC/WSL handling
+build.ps1              build script (debug / profile / release; ffm / ffm-bench)
+src/core/timer.h       QueryPerformanceCounter timer
+src/fs/dir_list.*      directory enumeration (FindFirstFileExW), long-path + UNC/WSL handling
+tools/bench_list.cpp   ffm-bench.exe entry point
+docs/BUILDS.md         using the builds: debugging, profiling, benchmarking
+docs/decisions/        architecture decision records
 ```
+
+The code is organized in layers (`core → fs → model → ui/platform → app`); see
+[docs/decisions/0003](docs/decisions/0003-layered-module-layout.md) for the rules.
