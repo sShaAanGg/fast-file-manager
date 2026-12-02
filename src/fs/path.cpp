@@ -76,3 +76,21 @@ std::wstring path_display_name(const std::wstring& path) {
     size_t sep = path.find_last_of(L"\\/");
     return sep == std::wstring::npos ? path : path.substr(sep + 1);
 }
+
+static bool starts_with_i(const std::wstring& s, const wchar_t* prefix) {
+    size_t n = wcslen(prefix);
+    return s.size() >= n && CompareStringOrdinal(s.c_str(), (int)n, prefix, (int)n, TRUE) == CSTR_EQUAL;
+}
+
+bool path_is_wsl(const std::wstring& path) {
+    return starts_with_i(path, L"\\\\wsl.localhost\\") || starts_with_i(path, L"\\\\wsl$\\");
+}
+
+bool path_equal(const std::wstring& a, const std::wstring& b) {
+    if (path_is_wsl(a) && path_is_wsl(b)) {
+        size_t ra = root_length(a), rb = root_length(b);
+        if (CompareStringOrdinal(a.c_str(), (int)ra, b.c_str(), (int)rb, TRUE) != CSTR_EQUAL) return false;
+        return a.compare(ra, std::wstring::npos, b, rb, std::wstring::npos) == 0;   // Linux part: exact
+    }
+    return CompareStringOrdinal(a.c_str(), (int)a.size(), b.c_str(), (int)b.size(), TRUE) == CSTR_EQUAL;
+}

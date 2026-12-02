@@ -20,3 +20,11 @@ bool path_parent(const std::wstring& path, std::wstring& parent);
 
 // Last component of a normalized path, or the whole path for a root.
 std::wstring path_display_name(const std::wstring& path);
+
+// True if `path` is inside a WSL distro (\\wsl.localhost\... or \\wsl$\...).
+bool path_is_wsl(const std::wstring& path);
+
+// Compares two normalized paths the way the file system does: case-insensitively, except
+// inside a WSL distro, where Linux names are case-sensitive (only the
+// "\\wsl.localhost\<distro>" root is compared case-insensitively).
+bool path_equal(const std::wstring& a, const std::wstring& b);
