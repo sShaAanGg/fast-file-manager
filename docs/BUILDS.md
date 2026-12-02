@@ -1,0 +1,239 @@
+# Using the builds
+
+`build.ps1` produces three builds of the same code. Each one answers a different question:
+
+| I want to…                                      | Use       | Command                       |
+|-------------------------------------------------|-----------|-------------------------------|
+| Find a crash or memory bug, step through code   | `debug`   | `.\build.ps1`                 |
+| Find out *where* the time goes                  | `profile` | `.\build.ps1 -Config profile` |
+| Measure *how fast* it is, or give it to someone | `release` | `.\build.ps1 -Config release` |
+
+Three rules worth remembering:
+
+1. **Never time a debug build.** No optimization + AddressSanitizer makes it several times slower, in uneven ways.
+2. **Never profile a debug build.** You would be optimizing code the compiler would have rewritten anyway.
+3. **An `.exe` and its `.pdb` are a matched pair.** A PDB from a different build (even of the same source) gives wrong or missing function names.
+
+---
+
+## build.ps1 reference
+
+```powershell
+.\build.ps1 [-Config debug|profile|release] [-Run [-- <args for ffm.exe>]]
+```
+
+| Parameter | Default | Meaning |
+|-----------|---------|---------|
+| `-Config` | `debug` | Which build to produce |
+| `-Run`    | off     | Run `ffm.exe` after a successful build; everything after `--` is passed to it |
+
+What the script does, in order:
+
+1. Finds `clang++` on PATH, or falls back to `C:\Development\llvm-mingw-*\bin`.
+2. Compiles every `src\**\*.cpp` in a single compiler call (there is no incremental build yet; the
+   project is small enough that a full build takes a couple of seconds).
+3. Writes `build\<config>\ffm.exe` (+ `ffm.pdb` for debug and profile).
+4. For debug only, copies the runtime DLLs next to the exe (see below).
+
+Each config has its own folder, so building one never overwrites another. To start clean, delete
+the `build` folder.
+
+### What each config contains
+
+|                                    | debug  | profile | release |
+|------------------------------------|--------|---------|---------|
+| Optimization                       | `-O0`  | `-O2`   | `-O2`   |
+| `.pdb` (for Windows tools)         | yes    | yes     | no      |
+| DWARF in the exe (for lldb)        | yes    | yes     | no      |
+| AddressSanitizer                   | yes    | no      | no      |
+| Frame pointers kept                | yes    | yes     | n/a     |
+| `assert()` active                  | yes    | yes     | no (`NDEBUG`) |
+| C++ runtime                        | DLLs copied alongside | static | static |
+
+Why both PDB *and* DWARF? Windows profilers and debuggers read **PDB**. **lldb** reads DWARF, and
+because llvm-mingw's startup code always puts a little DWARF in the exe, lldb looks *only* at DWARF
+and ignores the PDB. Emitting both keeps both kinds of tools working.
+
+---
+
+## debug: finding bugs
+
+```powershell
+.\build.ps1 -Run -- C:\Windows\System32
+```
+
+The `build\debug` folder contains:
+
+```
+ffm.exe
+ffm.pdb
+libclang_rt.asan_dynamic-x86_64.dll   AddressSanitizer runtime
+libc++.dll                            C++ standard library (needed by the ASan runtime)
+libunwind.dll                         stack unwinding (needed by libc++)
+```
+
+Keep these files together. If you copy `ffm.exe` elsewhere on its own, it exits immediately with code
+`-1073741515` (`0xC0000135`, "DLL not found").
+
+### Reading an AddressSanitizer report
+
+ASan stops the program at the **first** invalid memory access and prints a report to stderr. Here is a
+real one, from writing one element past the end of `int arr[10]`:
+
+```
+==28784==ERROR: AddressSanitizer: stack-buffer-overflow on address 0x008bc96ff988 ...
+WRITE of size 4 at 0x008bc96ff988 thread T0
+    #0 0x7ff7ef2e15d2 in main C:\...\oob.c:4             <-- the line that did it
+    #1 0x7ff7ef2e110c in WinMainCRTStartup+0x10c (...)
+
+Address 0x008bc96ff988 is located in stack of thread T0 at offset 72 in frame
+    #0 0x7ff7ef2e147f in main C:\...\oob.c:2
+
+  This frame has 1 object(s):
+    [32, 72) 'arr' (line 3) <== Memory access at offset 72 overflows this variable
+SUMMARY: AddressSanitizer: stack-buffer-overflow C:\...\oob.c:4 in main
+```
+
+How to read it:
+
+1. **First line:** the *kind* of bug (`stack-buffer-overflow`, `heap-buffer-overflow`,
+   `heap-use-after-free`, `double-free`, …).
+2. **`READ`/`WRITE of size N`:** what the code tried to do (here, write a 4-byte `int`).
+3. **Frame `#0`:** the file and line that did it. Usually this is all you need.
+4. **"located in…" section:** *whose* memory was hit (here, the variable `arr` declared on line 3).
+   For heap bugs this section instead shows where the block was allocated (and freed).
+5. The "shadow bytes" dump below the summary is ASan's internal bookkeeping; you can ignore it.
+
+ASan catches out-of-bounds reads/writes (stack, heap and globals), use-after-free, double-free and
+use-after-return. It does **not** catch uninitialized reads, integer overflow or data races between
+threads.
+
+### Debugging with lldb
+
+`lldb` ships with llvm-mingw. It works like the IntelliJ debugger, but from the command line:
+
+```powershell
+lldb build\debug\ffm.exe -- C:\Windows
+```
+
+| lldb command | Short | What it does | IntelliJ equivalent |
+|---|---|---|---|
+| `breakpoint set -n list_directory` | `b list_directory` | Break when a function is entered | Breakpoint on a method |
+| `breakpoint set -f dir_list.cpp -l 52` | `b dir_list.cpp:52` | Break at a file and line | Breakpoint on a line |
+| `run` | `r` | Start the program (with the args after `--`) | Debug |
+| `next` | `n` | Step over | F8 |
+| `step` | `s` | Step into | F7 |
+| `finish` | | Run until the current function returns | Shift+F8 |
+| `continue` | `c` | Resume until the next breakpoint | F9 |
+| `bt` | | Show the call stack | Frames panel |
+| `frame variable` | `v` | Show all locals | Variables panel |
+| `v dir` | | Show one variable | Hover |
+| `p entries.size()` | | Evaluate an expression | Evaluate Expression |
+| `quit` | `q` | Exit lldb | |
+
+Things that can trip you up:
+
+- **Variables look like garbage right at a function breakpoint**, e.g.
+  `out=size=error: start of vector data begins after end pointer`. A function breakpoint stops
+  *before* the function has set up its stack frame. Do one `n` and look again.
+- **The profile build is harder to step through.** At `-O2`, functions get inlined and variables get
+  optimized away, so stepping jumps around and `v` may show `<optimized out>`. Use the debug build
+  for stepping.
+- **Prefer a GUI?** llvm-mingw also ships `lldb-dap.exe`, which VS Code's "LLDB DAP" extension can use
+  to debug with a normal breakpoint UI. That's optional; nothing in the project depends on it.
+
+---
+
+## profile: finding where the time goes
+
+```powershell
+.\build.ps1 -Config profile
+```
+
+This build is optimized like release (so the profile reflects reality) but keeps:
+
+- **`ffm.pdb`**, so the profiler can show function names and source lines instead of raw addresses;
+- **frame pointers** (`-fno-omit-frame-pointer`), so the profiler can walk the call stack reliably
+  and show *who called* the slow function.
+
+### Give the profiler something to measure
+
+A sampling profiler checks what the program is doing about every 1 ms. Listing a folder takes about
+1–8 ms, which is far too short to say anything useful. Make the workload run for at least a few seconds:
+
+```powershell
+.\build\profile\ffm.exe C:\Windows\WinSxS --repeat 500
+```
+
+### Option 1: Very Sleepy (simplest, no admin needed)
+
+1. Download Very Sleepy (portable zip) and unzip it anywhere.
+2. **File → Launch…**, choose `build\profile\ffm.exe`, set the arguments (e.g.
+   `C:\Windows\WinSxS --repeat 500`) and the working folder.
+3. When the program finishes, the results open. Sort by **Inclusive** time to see which function
+   (including everything it calls) costs the most, or by **Exclusive** time to see where the CPU is
+   actually spent.
+4. Double-click a function to see the time per source line.
+
+Very Sleepy finds `ffm.pdb` automatically because it sits next to `ffm.exe`.
+
+### Option 2: WPR + WPA (built into Windows, most powerful)
+
+WPR (the recorder) is part of Windows 11. WPA (the analyzer) is a free download: "Windows Performance
+Analyzer" in the Microsoft Store. **WPR needs an elevated (administrator) terminal.**
+
+```powershell
+wpr -start CPU                       # start recording (whole system)
+.\build\profile\ffm.exe C:\Windows\WinSxS --repeat 500
+wpr -stop C:\temp\ffm.etl            # stop and save the trace
+```
+
+Then in WPA:
+
+1. Open `ffm.etl`.
+2. **Trace → Configure Symbol Paths:** add `C:\Projects\fast-file-manager\build\profile`.
+3. **Trace → Load Symbols.**
+4. In the graph explorer, open **Computation → CPU Usage (Sampled)**, filter to `ffm.exe`, and
+   expand the **Stack** column.
+
+WPA can also show disk and file-system activity (add the `FileIO` profile to `wpr -start`). That will
+matter when investigating slow WSL folders, where the time is spent waiting rather than computing.
+
+---
+
+## release: measuring and shipping
+
+```powershell
+.\build.ps1 -Config release
+.\build\release\ffm.exe C:\Windows\WinSxS --repeat 10
+```
+
+### Benchmarking
+
+- `--repeat N` prints every run plus min/median/max. **Report the median**: the minimum is
+  over-optimistic and the maximum is usually a hiccup somewhere else on the machine.
+- **Run 1 is often a "cold" read**: the folder isn't in the OS file cache yet, so it is slower,
+  especially on WSL paths (about 50 ms cold vs 3 ms warm for `/usr/bin`). Users feel cold reads too,
+  so look at both.
+- Compare API options with `--standard` and `--no-large-fetch` (see the README for sample numbers).
+- Close heavy programs while benchmarking, and compare numbers taken on the same machine only.
+
+### Shipping
+
+`build\release\ffm.exe` is a single file. The C++ runtime is linked in, and the only DLLs it needs
+(the `api-ms-win-crt-*` Universal C Runtime and `KERNEL32`) are part of every Windows 10/11 install.
+Copy the exe anywhere and it runs. There's no PDB, so if you need to investigate a problem a user hit,
+reproduce it with a profile build.
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Exit code `-1073741515` (`0xC0000135`) | A DLL next to the debug exe is missing | Rebuild with `build.ps1`, or keep the debug exe with its DLLs |
+| lldb says `Breakpoint 1: no locations (pending)` | Exe built without DWARF (an old build, or a manual `clang` call with only `-gcodeview`) | Rebuild with `build.ps1` |
+| Profiler shows addresses or `ffm.exe!0x…` instead of names | PDB missing or from a different build | Rebuild the profile config; keep `ffm.exe` and `ffm.pdb` together |
+| Profiler shows almost nothing | The run was too short | Use `--repeat` so the run lasts several seconds |
+| `wpr` says access denied | WPR needs admin | Use an elevated terminal, or use Very Sleepy instead |
+| Timing numbers jump around a lot | Cold cache, other programs, or a debug build | Use release, `--repeat 10`, look at the median |

@@ -38,7 +38,8 @@ From the project root, in PowerShell:
 .\build.ps1 -Config release    # optimized, single standalone exe
 ```
 
-Output goes to `build\<config>\ffm.exe`.
+Output goes to `build\<config>\ffm.exe`. See **[docs/BUILDS.md](docs/BUILDS.md)** for when to use
+each build, how to read AddressSanitizer reports, debugging with lldb, and profiling.
 
 | Config    | Optimization | Debug symbols (`.pdb`) | AddressSanitizer | Notes |
 |-----------|--------------|------------------------|------------------|-------|

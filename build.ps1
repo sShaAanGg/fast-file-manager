@@ -39,9 +39,16 @@ $common = @(
     '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX'
 )
 
+# Debug info: emit BOTH formats.
+#   -gcodeview -> .pdb, read by Windows tools (WPA, Very Sleepy, Superluminal, VS, WinDbg)
+#   -gdwarf    -> embedded in the exe, read by lldb. (lldb prefers DWARF when the exe has any,
+#                 and llvm-mingw's CRT startup code always brings some, so CodeView alone
+#                 leaves lldb unable to find our functions.)
+$debugInfo = @('-g', '-gdwarf', '-gcodeview')
+
 switch ($Config) {
-    'debug'   { $flags = @('-O0', '-g', '-gcodeview', '-fsanitize=address', '-fno-omit-frame-pointer') }
-    'profile' { $flags = @('-O2', '-g', '-gcodeview', '-fno-omit-frame-pointer') }
+    'debug'   { $flags = @('-O0') + $debugInfo + @('-fsanitize=address', '-fno-omit-frame-pointer') }
+    'profile' { $flags = @('-O2') + $debugInfo + @('-fno-omit-frame-pointer') }
     'release' { $flags = @('-O2', '-DNDEBUG') }
 }
 
