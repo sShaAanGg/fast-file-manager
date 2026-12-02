@@ -3,8 +3,9 @@
 A fast, native file manager for Windows 11, written in C-style C++ against the Win32 API,
 with first-class support for WSL paths (`\\wsl.localhost\<distro>\...`).
 
-> **Status:** Milestone 2.1: a window you can browse folders in (local drives, network and WSL
-> paths) with back/forward/up and an address bar. Selection and the keyboard come next.
+> **Status:** a window you can browse folders in (local drives, network and WSL paths) with
+> back/forward/up, an address bar, a sidebar of pinned folders and WSL distros, and light/dark
+> themes that follow Windows. Selection and keyboard navigation come next.
 
 ## Prerequisites
 
@@ -58,7 +59,16 @@ and how to fix build problems.
 | Back / Forward | ← / → buttons, Alt+← / Alt+→, Backspace (back), mouse side buttons |
 | Up one level | ↑ button or Alt+↑ |
 | Refresh | F5 |
-| Pin / unpin the current folder | ☆ button at the right of the address bar (not saved yet; the sidebar comes next) |
+| Pin / unpin the current folder | ☆ button at the right of the address bar |
+| Open a pinned folder or WSL distro | Click it in the sidebar |
+| Unpin from the sidebar | Right-click the pinned folder → *Unpin* |
+| Reload the WSL distro list | F5 |
+
+**Sidebar.** *Pinned* starts with Explorer's defaults (Desktop, Downloads, Documents, Pictures, your
+user folder). Pins are saved in `%APPDATA%\ffm\pinned.txt`, one path per line, and you can edit it
+by hand. *WSL* lists each installed distro (read from the registry, so starting `ffm` never boots
+one) with its root and its home folder. The first click on *Home* finds your Linux home folder and
+boots the distro if it isn't running.
 | Scroll | Mouse wheel or scrollbar |
 
 The status line shows how long the last folder took to list and sort. The window follows your
@@ -137,7 +147,12 @@ src/core/format.*         number / size / date / error-message formatting
 src/fs/dir_list.*         directory enumeration (FindFirstFileExW), long-path + UNC/WSL handling
 src/fs/path.*             path normalize / join / parent (drive, UNC and WSL roots)
 src/model/folder_model.*  what's shown: entries, state, back/forward history, Explorer-style sort
-src/model/sidebar.*       pinned folders (sidebar data)
+src/model/sidebar.*       sidebar data: pinned folders, WSL entries, current item
+src/platform/known_folders.*  Desktop/Downloads/... and %APPDATA% via Windows known folders
+src/platform/wsl.*        WSL distros from the registry; home folder from /etc/passwd
+src/app/pins_file.*       load/save %APPDATA%\ffm\pinned.txt
+src/ui/sidebar.*          the sidebar control
+src/ui/popup_menu.*       context menu (dark-aware)
 src/ui/d2d.*              shared Direct2D/DirectWrite setup and D2DSurface helper for all custom controls
 src/ui/button.*           icon button (Windows icon font), with hover/pressed/disabled/checked states
 src/ui/scrollbar.*        slim scrollbar that widens on hover

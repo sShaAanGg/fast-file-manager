@@ -143,6 +143,19 @@ Remove-Item Env:FFM_THEME
 
 High contrast (Settings → Accessibility → Contrast themes) overrides both and uses the system colors.
 
+### Testing without touching your pinned folders
+
+`ffm.exe` keeps its pins in `%APPDATA%\ffm\pinned.txt`. To experiment (or run automated tests)
+without changing them, point it at another folder:
+
+```powershell
+$env:FFM_CONFIG_DIR = "$env:TEMP\ffm-test"   # pinned.txt is read from / written to here
+.\build\debug\ffm.exe
+Remove-Item Env:FFM_CONFIG_DIR
+```
+
+Delete that folder's `pinned.txt` to see the first-run defaults again.
+
 ### Debugging with lldb
 
 `lldb` ships with llvm-mingw. It works like the IntelliJ debugger, but from the command line:

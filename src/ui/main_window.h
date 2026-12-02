@@ -10,6 +10,7 @@
 #include <string>
 
 #include "model/folder_model.h"
+#include "model/sidebar.h"
 
 // Implemented by the app. All calls arrive on the UI thread.
 struct MainWindowListener {
@@ -19,6 +20,8 @@ struct MainWindowListener {
     virtual void on_up() = 0;
     virtual void on_refresh() = 0;
     virtual void on_toggle_pin() = 0;                               // ☆/★ button
+    virtual void on_sidebar_activate(size_t item) = 0;              // sidebar item clicked
+    virtual void on_sidebar_unpin(size_t item) = 0;                 // "Unpin" chosen on a pinned item
     virtual void on_activate_row(size_t index) = 0;                 // row double-clicked
     virtual void on_app_message(UINT msg, WPARAM wp, LPARAM lp) = 0; // WM_APP..0xBFFF (e.g. loader results)
     virtual void on_timer(UINT_PTR id) = 0;
@@ -28,13 +31,15 @@ protected:
     ~MainWindowListener() = default;
 };
 
-HWND main_window_create(HINSTANCE inst, MainWindowListener* listener, const FolderModel* model, int show);
+HWND main_window_create(HINSTANCE inst, MainWindowListener* listener, const FolderModel* model,
+                        const SidebarModel* sidebar, int show);
 
 // Keyboard shortcuts that work anywhere in the window. Call for every message in the
 // message loop before TranslateMessage/DispatchMessage; returns true if it was handled.
 bool main_window_pretranslate(HWND main, MSG* msg);
 
 void main_window_model_changed(HWND main, bool new_folder);
+void main_window_sidebar_changed(HWND main);
 void main_window_set_address(HWND main, const std::wstring& path);
 void main_window_set_nav_state(HWND main, bool can_back, bool can_forward, bool can_up);
 void main_window_set_pin_state(HWND main, bool enabled, bool pinned);   // ☆ (not pinned) / ★ (pinned)

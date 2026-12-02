@@ -1,24 +1,30 @@
 #include "ui/main_window.h"
 
+#include <windowsx.h>
+
 #include <algorithm>
 
 #include "ui/button.h"
 #include "ui/d2d.h"
 #include "ui/file_list.h"
+#include "ui/popup_menu.h"
+#include "ui/sidebar.h"
 #include "ui/theme.h"
 
 namespace {
 
 const wchar_t kClassName[] = L"FfmMainWindow";
 
-enum ControlId { kIdBack = 101, kIdForward, kIdUp, kIdAddress, kIdList, kIdStatus, kIdPin };
+enum ControlId { kIdBack = 101, kIdForward, kIdUp, kIdAddress, kIdList, kIdStatus, kIdPin, kIdSidebar };
 
 struct MainWindow {
     HWND hwnd = nullptr;
     HWND back = nullptr, forward = nullptr, up = nullptr, pin = nullptr;
-    HWND address = nullptr, list = nullptr, status = nullptr;
+    HWND address = nullptr, list = nullptr, status = nullptr, sidebar = nullptr;
     MainWindowListener* listener = nullptr;
     const FolderModel* model = nullptr;
+    const SidebarModel* sidebar_model = nullptr;
+    RECT divider = {};             // 1-pixel line between the sidebar and the list
     HFONT font = nullptr;
     int font_height = 16;          // pixels, for sizing the toolbar row
     UINT dpi = 96;
@@ -67,7 +73,7 @@ void layout(MainWindow* mw) {
     const int status_h = mw->font_height + scale(mw, 8);
 
     int x = pad;
-    HDWP dwp = BeginDeferWindowPos(7);
+    HDWP dwp = BeginDeferWindowPos(8);
     for (HWND b : { mw->back, mw->forward, mw->up }) {
         dwp = DeferWindowPos(dwp, b, nullptr, x, pad, btn_w, bar_h, SWP_NOZORDER);
         x += btn_w + gap;
@@ -87,7 +93,12 @@ void layout(MainWindow* mw) {
 
     const int list_y = pad + bar_h + pad;
     const int status_y = std::max(list_y, (int)rc.bottom - status_h);
-    dwp = DeferWindowPos(dwp, mw->list, nullptr, 0, list_y, rc.right, status_y - list_y, SWP_NOZORDER);
+    // Sidebar on the left, a 1 px divider, then the file list.
+    const int side_w = std::min(scale(mw, (int)kSidebarWidthDip), std::max(0, (int)rc.right / 2));
+    dwp = DeferWindowPos(dwp, mw->sidebar, nullptr, 0, list_y, side_w, status_y - list_y, SWP_NOZORDER);
+    mw->divider = { side_w, list_y, side_w + 1, status_y };
+    dwp = DeferWindowPos(dwp, mw->list, nullptr, side_w + 1, list_y, std::max(0, (int)rc.right - side_w - 1),
+                         status_y - list_y, SWP_NOZORDER);
     dwp = DeferWindowPos(dwp, mw->status, nullptr, pad, status_y, std::max(0, (int)rc.right - 2 * pad), status_h, SWP_NOZORDER);
     EndDeferWindowPos(dwp);
     InvalidateRect(mw->hwnd, nullptr, FALSE);   // repaint the address frame and background
@@ -116,6 +127,10 @@ void paint_chrome(MainWindow* mw, HDC dc) {
     FillRect(dc, &rc, mw->bg_brush);
 
     const Palette& t = theme();
+    HBRUSH divider = CreateSolidBrush(theme_colorref(t.separator));
+    FillRect(dc, &mw->divider, divider);
+    DeleteObject(divider);
+
     const RECT& f = mw->address_frame;
     if (f.right <= f.left) return;
     HPEN pen = CreatePen(PS_SOLID, mw->address_focused ? scale(mw, 2) : 1,
@@ -150,12 +165,15 @@ bool create_children(MainWindow* mw, HINSTANCE inst) {
     mw->address = CreateWindowExW(0, L"EDIT", L"",
                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
                                   0, 0, 0, 0, mw->hwnd, (HMENU)(INT_PTR)kIdAddress, inst, nullptr);
+    mw->sidebar = sidebar_create(mw->hwnd, inst, kIdSidebar);
     mw->list    = file_list_create(mw->hwnd, inst, kIdList);
     mw->status  = CreateWindowExW(0, L"STATIC", L"",
                                   WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_NOPREFIX,
                                   0, 0, 0, 0, mw->hwnd, (HMENU)(INT_PTR)kIdStatus, inst, nullptr);
-    if (!mw->back || !mw->forward || !mw->up || !mw->pin || !mw->address || !mw->list || !mw->status) return false;
+    if (!mw->back || !mw->forward || !mw->up || !mw->pin || !mw->address || !mw->sidebar || !mw->list || !mw->status)
+        return false;
 
+    sidebar_set_model(mw->sidebar, mw->sidebar_model);
     file_list_set_model(mw->list, mw->model);
     update_brushes(mw);
     update_font(mw);
@@ -238,6 +256,19 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case kIdPin:     mw->listener->on_toggle_pin(); return 0;
         }
         break;
+    case WM_SIDEBAR_ACTIVATE:
+        mw->listener->on_sidebar_activate((size_t)wp);
+        SetFocus(mw->list);
+        return 0;
+    case WM_SIDEBAR_CONTEXT: {
+        const size_t i = (size_t)wp;
+        if (mw->sidebar_model && i < mw->sidebar_model->items.size() &&
+            mw->sidebar_model->items[i].kind == SidebarItemKind::Pinned) {
+            POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            if (popup_menu_show(hwnd, pt, { L"Unpin" }) == 0) mw->listener->on_sidebar_unpin(i);
+        }
+        return 0;
+    }
     case WM_FILELIST_ACTIVATE:
         mw->listener->on_activate_row((size_t)wp);
         return 0;
@@ -271,7 +302,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 }  // namespace
 
-HWND main_window_create(HINSTANCE inst, MainWindowListener* listener, const FolderModel* model, int show) {
+HWND main_window_create(HINSTANCE inst, MainWindowListener* listener, const FolderModel* model,
+                        const SidebarModel* sidebar, int show) {
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = wnd_proc;
@@ -285,6 +317,7 @@ HWND main_window_create(HINSTANCE inst, MainWindowListener* listener, const Fold
     MainWindow* mw = new MainWindow();
     mw->listener = listener;
     mw->model = model;
+    mw->sidebar_model = sidebar;
 
     const UINT dpi = GetDpiForSystem();
     HWND hwnd = CreateWindowExW(0, kClassName, L"ffm", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
@@ -341,6 +374,10 @@ bool main_window_pretranslate(HWND main, MSG* msg) {
         }
     }
     return false;
+}
+
+void main_window_sidebar_changed(HWND main) {
+    if (MainWindow* mw = from_hwnd(main)) sidebar_model_changed(mw->sidebar);
 }
 
 void main_window_model_changed(HWND main, bool new_folder) {

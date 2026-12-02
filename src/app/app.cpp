@@ -8,10 +8,12 @@
 #include <string>
 
 #include "app/loader.h"
+#include "app/pins_file.h"
 #include "core/format.h"
 #include "fs/path.h"
 #include "model/folder_model.h"
 #include "model/sidebar.h"
+#include "platform/wsl.h"
 #include "ui/main_window.h"
 
 namespace {
@@ -23,15 +25,22 @@ struct App final : MainWindowListener {
     HWND main = nullptr;
     FolderModel model;
     History history;
-    PinnedFolders pins;                 // in memory for now; saved to disk in step 3 (decision 0006)
+    PinnedFolders pins;                 // saved in %APPDATA%\ffm\pinned.txt (decision 0006)
+    std::vector<SidebarDistro> distros; // from the registry; home folders filled in lazily
+    SidebarModel sidebar;
     Loader* loader = nullptr;
 
     uint64_t generation = 0;            // incremented by every navigation (decision 0002)
     NavKind pending_kind = NavKind::New;
 
     void navigate(const std::wstring& raw_path, NavKind kind);
+    void navigate_wsl_home(size_t distro);
+    void begin_navigation(NavKind kind);
     void apply_result(LoadResult* r);
     void update_chrome(bool update_address);
+    void reload_distros();
+    void rebuild_sidebar();
+    void save_pins();
 
     // MainWindowListener
     void on_navigate_typed(const std::wstring& text) override;
@@ -40,6 +49,8 @@ struct App final : MainWindowListener {
     void on_up() override;
     void on_refresh() override;
     void on_toggle_pin() override;
+    void on_sidebar_activate(size_t item) override;
+    void on_sidebar_unpin(size_t item) override;
     void on_activate_row(size_t index) override;
     void on_app_message(UINT msg, WPARAM wp, LPARAM lp) override;
     void on_timer(UINT_PTR id) override;
@@ -53,11 +64,52 @@ void App::navigate(const std::wstring& raw_path, NavKind kind) {
         MessageBeep(MB_ICONWARNING);
         return;
     }
+    begin_navigation(kind);
+    loader_request(loader, path, generation);
+}
+
+// Opens a distro's home folder. The first time, the loader finds it in /etc/passwd, which boots
+// the distro if it isn't running; the "Loading…" indicator covers that wait (decision 0006).
+void App::navigate_wsl_home(size_t i) {
+    if (i >= distros.size()) return;
+    const SidebarDistro& d = distros[i];
+    if (!d.home.empty()) {
+        navigate(d.home, NavKind::New);
+        return;
+    }
+    begin_navigation(NavKind::New);
+    loader_request_wsl_home(loader, d.root, d.name, d.default_uid, generation);
+    main_window_set_status(main, L"Finding the home folder of " + d.name + L"…");
+}
+
+void App::begin_navigation(NavKind kind) {
     generation++;
     pending_kind = kind;
     model.loading = true;
     SetTimer(main, kLoadingTimer, kLoadingDelayMs, nullptr);
-    loader_request(loader, path, generation);
+}
+
+void App::reload_distros() {
+    std::vector<SidebarDistro> fresh;
+    for (const WslDistro& w : wsl_list_distros()) {
+        SidebarDistro d;
+        d.name = w.name;
+        d.default_uid = w.default_uid;
+        d.root = wsl_root_path(w.name);
+        for (const SidebarDistro& old : distros)   // keep homes already resolved this session
+            if (old.name == d.name && old.default_uid == d.default_uid) d.home = old.home;
+        fresh.push_back(d);
+    }
+    distros.swap(fresh);
+}
+
+void App::rebuild_sidebar() {
+    sidebar_build(sidebar, pins, distros, model.path);
+    main_window_sidebar_changed(main);
+}
+
+void App::save_pins() {
+    if (!pins_save(pins)) main_window_set_status(main, L"Couldn't save the pinned folders.");
 }
 
 void App::apply_result(LoadResult* r) {
@@ -70,6 +122,11 @@ void App::apply_result(LoadResult* r) {
     model.show_loading = false;
 
     if (r->error == ERROR_SUCCESS) {
+        if (!r->wsl_home_distro.empty()) {   // remember the resolved home for this session
+            for (SidebarDistro& d : distros)
+                if (d.name == r->wsl_home_distro) d.home = r->path;
+            sidebar_build(sidebar, pins, distros, model.path);
+        }
         history_commit(history, model.path, r->path, pending_kind);
         const bool new_folder = pending_kind != NavKind::Refresh || r->path != model.path;
         model.path = r->path;
@@ -86,8 +143,10 @@ void App::apply_result(LoadResult* r) {
         return;
     }
 
-    std::wstring message = L"Can't open \u201C" + r->path + L"\u201D: " + format_win32_error(r->error) +
-                           L" (" + std::to_wstring(r->error) + L")";
+    const std::wstring reason = format_win32_error(r->error) + L" (" + std::to_wstring(r->error) + L")";
+    const std::wstring message = r->wsl_home_distro.empty()
+        ? L"Can't open \u201C" + r->path + L"\u201D: " + reason
+        : L"Can't find the home folder of " + r->wsl_home_distro + L": " + reason;
     if (model.state == FolderState::Loaded) {
         // Keep showing the current folder; report the failure in the status line.
         // The address bar keeps what the user typed, so it can be corrected.
@@ -111,6 +170,8 @@ void App::update_chrome(bool update_address) {
     main_window_set_nav_state(main, !history.back.empty(), !history.forward.empty(),
                               !model.path.empty() && path_parent(model.path, parent));
     main_window_set_pin_state(main, model.state == FolderState::Loaded, pins_contains(pins, model.path));
+    sidebar_set_current(sidebar, model.path);   // highlight the matching sidebar item
+    main_window_sidebar_changed(main);
 }
 
 void App::on_navigate_typed(const std::wstring& text) {
@@ -136,6 +197,8 @@ void App::on_up() {
 }
 
 void App::on_refresh() {
+    reload_distros();   // distros installed/removed since startup appear on refresh (decision 0006)
+    rebuild_sidebar();
     if (!model.path.empty()) navigate(model.path, NavKind::Refresh);
 }
 
@@ -144,6 +207,31 @@ void App::on_toggle_pin() {
     const bool pinned = pins_toggle(pins, model.path);
     main_window_set_pin_state(main, true, pinned);
     main_window_set_status(main, (pinned ? L"Pinned " : L"Unpinned ") + model.path);
+    save_pins();
+    rebuild_sidebar();
+}
+
+void App::on_sidebar_activate(size_t item) {
+    if (item >= sidebar.items.size()) return;
+    const SidebarItem& it = sidebar.items[item];
+    switch (it.kind) {
+    case SidebarItemKind::Pinned:
+    case SidebarItemKind::WslRoot: navigate(it.path, NavKind::New); break;
+    case SidebarItemKind::WslHome: navigate_wsl_home(it.index); break;
+    case SidebarItemKind::Heading: break;
+    }
+}
+
+void App::on_sidebar_unpin(size_t item) {
+    if (item >= sidebar.items.size() || sidebar.items[item].kind != SidebarItemKind::Pinned) return;
+    const size_t i = sidebar.items[item].index;
+    if (i >= pins.paths.size()) return;
+    const std::wstring path = pins.paths[i];
+    pins.paths.erase(pins.paths.begin() + i);
+    save_pins();
+    rebuild_sidebar();
+    main_window_set_pin_state(main, model.state == FolderState::Loaded, pins_contains(pins, model.path));
+    main_window_set_status(main, L"Unpinned " + path);
 }
 
 void App::on_activate_row(size_t index) {
@@ -193,7 +281,10 @@ int app_run(HINSTANCE inst, int show) {
     InitCommonControlsEx(&icc);   // themed (v6) buttons and edit box, via the manifest
 
     App app;
-    app.main = main_window_create(inst, &app, &app.model, show);
+    pins_load(app.pins);
+    app.reload_distros();   // registry only: no distro is booted at startup (decision 0006)
+    sidebar_build(app.sidebar, app.pins, app.distros, std::wstring());
+    app.main = main_window_create(inst, &app, &app.model, &app.sidebar, show);
     if (!app.main) return 1;
     app.loader = loader_start(app.main);
     if (!app.loader) {
