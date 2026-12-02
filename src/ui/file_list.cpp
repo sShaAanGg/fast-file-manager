@@ -1,8 +1,5 @@
 #include "ui/file_list.h"
 
-#include <d2d1.h>
-#include <d2d1helper.h>
-#include <dwrite.h>
 #include <windowsx.h>
 
 #include <algorithm>
@@ -10,6 +7,8 @@
 #include <string>
 
 #include "core/format.h"
+#include "ui/d2d.h"
+#include "ui/theme.h"
 
 namespace {
 
@@ -27,14 +26,8 @@ constexpr float kDateW   = 150.0f;
 constexpr float kSizeW   = 90.0f;
 constexpr float kFontDip = 12.0f;   // 9 pt
 
-template <class T> void safe_release(T*& p) {
-    if (p) { p->Release(); p = nullptr; }
-}
-
-// Device-independent resources, shared by all lists and created once.
+// Text formats shared by all lists, created once (factories live in ui/d2d).
 struct Shared {
-    ID2D1Factory* d2d = nullptr;
-    IDWriteFactory* dwrite = nullptr;
     IDWriteTextFormat* text = nullptr;     // left-aligned, one line, "…" when too long
     IDWriteTextFormat* right = nullptr;    // same, right-aligned (size column)
     IDWriteTextFormat* message = nullptr;  // centered, wrapping ("Loading…", errors)
@@ -58,35 +51,12 @@ FileList* from_hwnd(HWND hwnd) { return (FileList*)GetWindowLongPtrW(hwnd, GWLP_
 
 // --- Shared resources -----------------------------------------------------------
 
-IDWriteTextFormat* make_format(DWRITE_TEXT_ALIGNMENT align, bool one_line) {
-    IDWriteTextFormat* f = nullptr;
-    if (FAILED(g.dwrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                          DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-                                          kFontDip, L"", &f)))
-        return nullptr;
-    f->SetTextAlignment(align);
-    if (one_line) {
-        f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-        f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        DWRITE_TRIMMING trim = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
-        IDWriteInlineObject* ellipsis = nullptr;
-        if (SUCCEEDED(g.dwrite->CreateEllipsisTrimmingSign(f, &ellipsis))) {
-            f->SetTrimming(&trim, ellipsis);
-            ellipsis->Release();   // the format keeps its own reference
-        }
-    }
-    return f;
-}
-
 bool init_shared() {
-    if (g.d2d) return true;
-    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &g.d2d))) return false;
-    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                                   reinterpret_cast<IUnknown**>(&g.dwrite))))
-        return false;
-    g.text    = make_format(DWRITE_TEXT_ALIGNMENT_LEADING, true);
-    g.right   = make_format(DWRITE_TEXT_ALIGNMENT_TRAILING, true);
-    g.message = make_format(DWRITE_TEXT_ALIGNMENT_CENTER, false);
+    if (g.text) return true;
+    if (!d2d_init()) return false;
+    g.text    = d2d_text_format(kFontDip, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+    g.right   = d2d_text_format(kFontDip, DWRITE_TEXT_ALIGNMENT_TRAILING, true);
+    g.message = d2d_text_format(kFontDip, DWRITE_TEXT_ALIGNMENT_CENTER, false);
     return g.text && g.right && g.message;
 }
 
@@ -158,11 +128,6 @@ void scroll_to(FileList* fl, int y) {
 
 // --- Drawing ---------------------------------------------------------------------
 
-D2D1_COLOR_F sys_color(int index, float alpha = 1.0f) {
-    COLORREF c = GetSysColor(index);
-    return D2D1::ColorF(GetRValue(c) / 255.0f, GetGValue(c) / 255.0f, GetBValue(c) / 255.0f, alpha);
-}
-
 void discard_device_resources(FileList* fl) {
     safe_release(fl->brush);
     safe_release(fl->rt);
@@ -176,8 +141,8 @@ bool create_device_resources(FileList* fl) {
         D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(), (float)fl->dpi, (float)fl->dpi);
     D2D1_HWND_RENDER_TARGET_PROPERTIES hprops =
         D2D1::HwndRenderTargetProperties(fl->hwnd, D2D1::SizeU(rc.right, rc.bottom));
-    if (FAILED(g.d2d->CreateHwndRenderTarget(props, hprops, &fl->rt))) return false;
-    if (FAILED(fl->rt->CreateSolidColorBrush(sys_color(COLOR_WINDOWTEXT), &fl->brush))) {
+    if (FAILED(d2d_factory()->CreateHwndRenderTarget(props, hprops, &fl->rt))) return false;
+    if (FAILED(fl->rt->CreateSolidColorBrush(d2d_color(theme().text), &fl->brush))) {
         discard_device_resources(fl);
         return false;
     }
@@ -198,42 +163,43 @@ void fill_rect(FileList* fl, D2D1_RECT_F r, D2D1_COLOR_F color) {
 }
 
 void draw_icon(FileList* fl, float x, float yc, bool dir, float alpha) {
+    const Palette& t = theme();
     if (dir) {   // folder: a tab plus a body
-        fl->brush->SetColor(D2D1::ColorF(0xE0A526, alpha));
+        fl->brush->SetColor(d2d_color(t.folder_tab, alpha));
         fl->rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, yc - 7, x + 7, yc - 3), 1, 1), fl->brush);
-        fl->brush->SetColor(D2D1::ColorF(0xF4C447, alpha));
+        fl->brush->SetColor(d2d_color(t.folder, alpha));
         fl->rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, yc - 5, x + kIcon, yc + 6), 1.5f, 1.5f), fl->brush);
     } else {     // file: a page with an outline
         D2D1_ROUNDED_RECT page = D2D1::RoundedRect(D2D1::RectF(x + 2.5f, yc - 7.5f, x + 13.5f, yc + 7.5f), 1, 1);
-        fl->brush->SetColor(sys_color(COLOR_WINDOW, alpha));
+        fl->brush->SetColor(d2d_color(t.file_fill, alpha));
         fl->rt->FillRoundedRectangle(page, fl->brush);
-        fl->brush->SetColor(D2D1::ColorF(0x8A9099, alpha));
+        fl->brush->SetColor(d2d_color(t.file_outline, alpha));
         fl->rt->DrawRoundedRectangle(page, fl->brush, 1.0f);
     }
 }
 
 void draw_message(FileList* fl, const std::wstring& text, float width) {
     draw_text(fl, text, g.message, kPadX, kHeaderH + 24, width - kPadX, kHeaderH + 200,
-              sys_color(COLOR_GRAYTEXT));
+              d2d_color(theme().text_dim));
 }
 
 void paint(FileList* fl) {
     if (!create_device_resources(fl)) return;
     ID2D1HwndRenderTarget* rt = fl->rt;
+    const Palette& t = theme();
     rt->BeginDraw();
     rt->SetTransform(D2D1::Matrix3x2F::Identity());
-    rt->Clear(sys_color(COLOR_WINDOW));
+    rt->Clear(d2d_color(t.window_bg));
 
     D2D1_SIZE_F size = rt->GetSize();   // DIPs
     Columns col = columns(size.width);
-    const D2D1_COLOR_F text_color = sys_color(COLOR_WINDOWTEXT);
-    const D2D1_COLOR_F dim_color = sys_color(COLOR_GRAYTEXT);
+    const D2D1_COLOR_F dim_color = d2d_color(t.text_dim);
 
     // Header (fixed; doesn't scroll).
     draw_text(fl, L"Name", g.text, col.icon_x, 0, col.name_r, kHeaderH, dim_color);
     draw_text(fl, L"Date modified", g.text, col.date_x, 0, col.date_r, kHeaderH, dim_color);
     draw_text(fl, L"Size", g.right, col.size_x, 0, col.size_r, kHeaderH, dim_color);
-    fill_rect(fl, D2D1::RectF(0, kHeaderH - 1, size.width, kHeaderH), sys_color(COLOR_GRAYTEXT, 0.25f));
+    fill_rect(fl, D2D1::RectF(0, kHeaderH - 1, size.width, kHeaderH), d2d_color(t.separator));
 
     rt->PushAxisAlignedClip(D2D1::RectF(0, kHeaderH, size.width, size.height), D2D1_ANTIALIAS_MODE_ALIASED);
     const FolderModel* m = fl->model;
@@ -253,13 +219,16 @@ void paint(FileList* fl) {
             const bool dir = entry_is_dir(e);
             const bool hidden = (e.attrs & FILE_ATTRIBUTE_HIDDEN) != 0;
 
-            if (i == fl->hover) fill_rect(fl, D2D1::RectF(0, y, size.width, y + kRowH), sys_color(COLOR_HIGHLIGHT, 0.12f));
+            const bool hovered = i == fl->hover;
+            if (hovered) fill_rect(fl, D2D1::RectF(0, y, size.width, y + kRowH), d2d_color(t.hover_bg));
             draw_icon(fl, col.icon_x, y + kRowH / 2, dir, hidden ? 0.5f : 1.0f);
 
-            const D2D1_COLOR_F c = hidden ? dim_color : text_color;
-            draw_text(fl, e.name, g.text, col.name_x, y, col.name_r, y + kRowH, c);
-            draw_text(fl, format_filetime(e.mtime), g.text, col.date_x, y, col.date_r, y + kRowH, dim_color);
-            if (!dir) draw_text(fl, format_size_kb(e.size), g.right, col.size_x, y, col.size_r, y + kRowH, dim_color);
+            // In high contrast, hovered text must use the highlight-text color; elsewhere hover_text == text.
+            const D2D1_COLOR_F name_color = d2d_color(hovered ? t.hover_text : (hidden ? t.text_dim : t.text));
+            const D2D1_COLOR_F info_color = d2d_color(hovered && t.high_contrast ? t.hover_text : t.text_dim);
+            draw_text(fl, e.name, g.text, col.name_x, y, col.name_r, y + kRowH, name_color);
+            draw_text(fl, format_filetime(e.mtime), g.text, col.date_x, y, col.date_r, y + kRowH, info_color);
+            if (!dir) draw_text(fl, format_size_kb(e.size), g.right, col.size_x, y, col.size_r, y + kRowH, info_color);
         }
     }
     rt->PopAxisAlignedClip();
