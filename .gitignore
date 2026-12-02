@@ -1,0 +1,6 @@
+build/
+.state/
+*.exe
+*.pdb
+*.obj
+*.o
