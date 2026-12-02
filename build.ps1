@@ -32,8 +32,12 @@ if ($Run -and $Target -eq 'all') { throw '-Run needs a single program: add -Targ
 # Each program = its entry file + the shared source folders it is allowed to use
 # (see docs/decisions/0003-layered-module-layout.md, rule 5).
 $programs = @(
-    @{ Name = 'ffm';       Entry = 'src\main.cpp';         Dirs = @('src');            Gui = $true;  Libs = @() },
-    @{ Name = 'ffm-bench'; Entry = 'tools\bench_list.cpp'; Dirs = @('src\core', 'src\fs'); Gui = $false; Libs = @() }
+    @{ Name = 'ffm'; Entry = 'src\main.cpp'; Dirs = @('src'); Gui = $true
+       Rc = 'src\app\ffm.rc'                                   # embeds the app manifest
+       Libs = @('-ld2d1', '-ldwrite', '-lcomctl32', '-lshell32') },
+    @{ Name = 'ffm-bench'; Entry = 'tools\bench_list.cpp'; Dirs = @('src\core', 'src\fs'); Gui = $false
+       Rc = $null
+       Libs = @() }
 )
 
 # --- Locate clang++ -----------------------------------------------------------
@@ -53,7 +57,8 @@ $common = @(
     '-municode',            # UTF-16 entry points: wmain() / wWinMain()
     "-I$root\src",          # includes are written relative to src/, e.g. "fs/dir_list.h"
     '-DUNICODE', '-D_UNICODE',
-    '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX'
+    '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX',
+    '-D_WIN32_WINNT=0x0A00', '-DWINVER=0x0A00'   # Windows 10+ APIs (per-monitor DPI, thread names)
 )
 
 # Debug info: emit BOTH formats.
@@ -99,8 +104,19 @@ foreach ($p in $programs) {
     $sources = @($sources | Select-Object -Unique)   # entry may also live under a listed dir
 
     # GUI programs use the Windows subsystem (no console window) and wWinMain.
-    $subsystem = if ($p.Gui) { @('-mwindows') } else { @() }
+    # (Wrap the whole `if` in @(): an `if` expression unwraps a one-element array back into a
+    #  plain string, which @subsystem would then splat character-by-character.)
+    $subsystem = @(if ($p.Gui) { '-mwindows' })
     $libs = @($p.Libs)
+
+    # Resource script (manifest, icons) -> COFF object linked into the exe.
+    if ($p.Rc) {
+        $rc = Join-Path $root $p.Rc
+        $resObj = Join-Path $outDir "$($p.Name).res.o"
+        & (Join-Path $llvmBin 'windres.exe') -I (Split-Path $rc) -i $rc -o $resObj -O coff
+        if ($LASTEXITCODE -ne 0) { throw "Resource compile of $($p.Name) failed ($LASTEXITCODE)" }
+        $sources += $resObj
+    }
 
     $exe = Join-Path $outDir "$($p.Name).exe"
     & $clang @common @flags @sources -o $exe @subsystem @linkFlags @libs
