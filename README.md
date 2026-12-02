@@ -3,8 +3,8 @@
 A fast, native file manager for Windows 11, written in C-style C++ against the Win32 API,
 with first-class support for WSL paths (`\\wsl.localhost\<distro>\...`).
 
-> **Status:** Milestone 1 done: a command-line tool that lists a single directory and reports
-> how long it took. The GUI is next.
+> **Status:** Milestone 2.1: a window you can browse folders in (local drives, network and WSL
+> paths) with back/forward/up and an address bar. Selection and the keyboard come next.
 
 ## Prerequisites
 
@@ -36,12 +36,33 @@ From the project root, in PowerShell:
 .\build.ps1        # debug build of all programs -> build\debug\
 ```
 
-There are two programs (`ffm.exe`, the file manager, arrives with Milestone 2; `ffm-bench.exe`, the
-listing benchmark) and three builds (`debug`, `profile`, `release`). **[docs/BUILDS.md](docs/BUILDS.md)** explains
+There are two programs (`ffm.exe`, the file manager; `ffm-bench.exe`, the listing benchmark) and
+three builds (`debug`, `profile`, `release`). **[docs/BUILDS.md](docs/BUILDS.md)** explains
 when to use each one, how to read AddressSanitizer reports, how to debug with lldb, how to profile,
 and how to fix build problems.
 
 ## Run
+
+### ffm.exe, the file manager
+
+```powershell
+.\build\release\ffm.exe                     # opens your user folder
+.\build\release\ffm.exe C:\Windows          # opens a given folder
+```
+
+| Action | How |
+|--------|-----|
+| Open a folder | Double-click it |
+| Go to a path | Type it in the address bar and press Enter (`%USERPROFILE%`-style variables work); Esc cancels |
+| Focus the address bar | Ctrl+L, Alt+D or F4 |
+| Back / Forward | ← / → buttons, Alt+← / Alt+→, Backspace (back), mouse side buttons |
+| Up one level | ↑ button or Alt+↑ |
+| Refresh | F5 |
+| Scroll | Mouse wheel or scrollbar |
+
+The status line shows how long the last folder took to list and sort.
+
+### ffm-bench.exe, the listing benchmark
 
 ```powershell
 .\build\debug\ffm-bench.exe C:\Windows\System32
@@ -69,9 +90,14 @@ Sample results (release build, warm cache, median of 10 runs; see
 ## Roadmap
 
 0. **Milestone 1 (done):** CLI directory lister with timing
-1. GUI: address bar, back/forward, details list (name, size, date)
+1. GUI with a custom Direct2D file list ([0001](docs/decisions/0001-custom-direct2d-file-list.md)):
+   - **2.1 (done):** window, list (name, date, size), scrolling, address bar, back/forward/up,
+     background loading ([0002](docs/decisions/0002-directory-loading-on-dedicated-worker-thread.md))
+   - 2.2: selection and keyboard navigation
+   - 2.3: column headers: click to sort, drag to resize
+   - 2.4: accessibility (UI Automation, high contrast)
 2. Open files with their default app
-3. Copy / move / delete / rename (via `IFileOperation`)
+3. Copy / move / delete / rename (incl. inline rename), via `IFileOperation`
 4. WSL distros in a sidebar, then a helper inside WSL to bypass slow 9P access
 
 Later: tabs, thumbnails, search, shell context menu.
@@ -89,10 +115,19 @@ Problems with the built program (missing DLLs, debugger, profiler) are covered i
 ## Project layout
 
 ```
-build.ps1              build script (debug / profile / release; ffm / ffm-bench)
-src/core/timer.h       QueryPerformanceCounter timer
-src/fs/dir_list.*      directory enumeration (FindFirstFileExW), long-path + UNC/WSL handling
-tools/bench_list.cpp   ffm-bench.exe entry point
+build.ps1                 build script (debug / profile / release; ffm / ffm-bench)
+src/main.cpp              ffm.exe entry point
+src/core/timer.h          QueryPerformanceCounter timer
+src/core/format.*         number / size / date / error-message formatting
+src/fs/dir_list.*         directory enumeration (FindFirstFileExW), long-path + UNC/WSL handling
+src/fs/path.*             path normalize / join / parent (drive, UNC and WSL roots)
+src/model/folder_model.*  what's shown: entries, state, back/forward history, Explorer-style sort
+src/ui/file_list.*        the custom Direct2D/DirectWrite file list
+src/ui/main_window.*      main window: buttons, address bar, status line, keyboard shortcuts
+src/app/loader.*          dedicated loader thread (decision 0002)
+src/app/app.*             wiring: navigation, results, message loop
+src/app/ffm.rc, .manifest per-monitor DPI, long paths, themed controls
+tools/bench_list.cpp      ffm-bench.exe entry point
 docs/BUILDS.md         using the builds: debugging, profiling, benchmarking
 docs/decisions/        architecture decision records
 ```

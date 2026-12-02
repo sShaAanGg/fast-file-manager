@@ -32,7 +32,7 @@ The programs:
 
 | Program | Entry point | Built from | What it is |
 |---------|-------------|------------|------------|
-| `ffm.exe` | `src\main.cpp` | all of `src\` | The file manager (GUI). Skipped until `src\main.cpp` exists |
+| `ffm.exe` | `src\main.cpp` (+ `src\app\ffm.rc`) | all of `src\` | The file manager (GUI) |
 | `ffm-bench.exe` | `tools\bench_list.cpp` | `src\core`, `src\fs` | Directory listing benchmark (command line) |
 
 What the script does, in order:
@@ -74,7 +74,8 @@ and ignores the PDB. Emitting both keeps both kinds of tools working.
 The `build\debug` folder contains:
 
 ```
-ffm-bench.exe, ffm-bench.pdb          (and ffm.exe, ffm.pdb once the GUI exists)
+ffm.exe, ffm.pdb                      the file manager
+ffm-bench.exe, ffm-bench.pdb          the listing benchmark
 libclang_rt.asan_dynamic-x86_64.dll   AddressSanitizer runtime
 libc++.dll                            C++ standard library (needed by the ASan runtime)
 libunwind.dll                         stack unwinding (needed by libc++)
@@ -111,6 +112,18 @@ How to read it:
 4. **"located in…" section:** *whose* memory was hit (here, the variable `arr` declared on line 3).
    For heap bugs this section instead shows where the block was allocated (and freed).
 5. The "shadow bytes" dump below the summary is ASan's internal bookkeeping; you can ignore it.
+
+**ASan reports from `ffm.exe` (the GUI) go nowhere by default:** a GUI program has no console, so
+the report is lost and the program just exits. Send reports to a file instead:
+
+```powershell
+$env:ASAN_OPTIONS = 'log_path=asan'      # writes asan.<pid> in the current folder
+.\build\debug\ffm.exe
+```
+
+Use a **relative** path. ASan separates its options with `:`, so `log_path=C:\temp\asan` is
+parsed as `log_path=C` plus garbage. ASan then refuses to start and the program exits with code 1
+before opening a window.
 
 ASan catches out-of-bounds reads/writes (stack, heap and globals), use-after-free, double-free and
 use-after-return. It does **not** catch uninitialized reads, integer overflow or data races between
@@ -240,6 +253,7 @@ reproduce it with a profile build.
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| Debug `ffm.exe` exits at once with code 1, no window | `ASAN_OPTIONS` contains a `C:` path | Use a relative `log_path` (see "Reading an AddressSanitizer report") |
 | Exit code `-1073741515` (`0xC0000135`) | A DLL next to the debug exe is missing | Rebuild with `build.ps1`, or keep the debug exe with its DLLs |
 | lldb says `Breakpoint 1: no locations (pending)` | Exe built without DWARF (an old build, or a manual `clang` call with only `-gcodeview`) | Rebuild with `build.ps1` |
 | Profiler shows addresses or `ffm-bench.exe!0x…` instead of names | PDB missing or from a different build | Rebuild the profile config; keep each `.exe` and its `.pdb` together |
