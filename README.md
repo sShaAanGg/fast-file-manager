@@ -103,6 +103,19 @@ Sample results (release build, warm cache, median of 10 runs; see
 
 Later: tabs, thumbnails, search, shell context menu.
 
+## Releases
+
+Pushing a version tag builds the release config on GitHub Actions and publishes a GitHub release
+([.github/workflows/release.yml](.github/workflows/release.yml)):
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The release contains `ffm-<tag>-windows-x64.zip` (`ffm.exe`, `ffm-bench.exe`, README, LICENSE), the bare
+`ffm.exe`, and `SHA256SUMS.txt`. Tags with a hyphen (`v0.2.0-beta.1`) become pre-releases.
+
 ## Setup troubleshooting
 
 | Problem | Fix |
@@ -137,3 +150,7 @@ docs/decisions/        architecture decision records
 
 The code is organized in layers (`core → fs → model → ui/platform → app`); see
 [docs/decisions/0003](docs/decisions/0003-layered-module-layout.md) for the rules.
+
+## License
+
+[MIT](LICENSE)
