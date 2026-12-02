@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "ui/file_list.h"
+#include "ui/theme.h"
 
 namespace {
 
@@ -20,6 +21,13 @@ struct MainWindow {
     int font_height = 16;          // pixels, for sizing the toolbar row
     UINT dpi = 96;
     std::wstring current_address;  // what Esc restores in the address bar
+
+    // Theme brushes for the GDI-painted parts (background, address box, status line).
+    HBRUSH bg_brush = nullptr;
+    HBRUSH edit_brush = nullptr;
+    // The address box is a border-less native EDIT; we draw its frame ourselves (decision 0004).
+    RECT address_frame = {};
+    bool address_focused = false;
 };
 
 MainWindow* from_hwnd(HWND hwnd) { return hwnd ? (MainWindow*)GetWindowLongPtrW(hwnd, GWLP_USERDATA) : nullptr; }
@@ -62,16 +70,57 @@ void layout(MainWindow* mw) {
         x += btn_w + gap;
     }
     x += pad - gap;
-    // A single-line EDIT draws its text at the top, so size it to the font and center it in the row.
-    const int edit_h = std::min(bar_h, mw->font_height + scale(mw, 8));
-    dwp = DeferWindowPos(dwp, mw->address, nullptr, x, pad + (bar_h - edit_h) / 2,
-                         std::max(0, (int)rc.right - x - pad), edit_h, SWP_NOZORDER);
+    // Address box: we paint a frame (address_frame) and place the border-less EDIT inside it.
+    // A single-line EDIT draws its text at the top, so it is exactly one line tall and centered.
+    const int frame_h = std::min(bar_h, mw->font_height + scale(mw, 12));
+    const int frame_w = std::max(0, (int)rc.right - x - pad);
+    mw->address_frame = { x, pad + (bar_h - frame_h) / 2, x + frame_w, pad + (bar_h - frame_h) / 2 + frame_h };
+    const int inset_x = scale(mw, 8);
+    dwp = DeferWindowPos(dwp, mw->address, nullptr, x + inset_x, mw->address_frame.top + (frame_h - mw->font_height) / 2,
+                         std::max(0, frame_w - 2 * inset_x), mw->font_height, SWP_NOZORDER);
 
     const int list_y = pad + bar_h + pad;
     const int status_y = std::max(list_y, (int)rc.bottom - status_h);
     dwp = DeferWindowPos(dwp, mw->list, nullptr, 0, list_y, rc.right, status_y - list_y, SWP_NOZORDER);
     dwp = DeferWindowPos(dwp, mw->status, nullptr, pad, status_y, std::max(0, (int)rc.right - 2 * pad), status_h, SWP_NOZORDER);
     EndDeferWindowPos(dwp);
+    InvalidateRect(mw->hwnd, nullptr, FALSE);   // repaint the address frame and background
+}
+
+void update_brushes(MainWindow* mw) {
+    const Palette& t = theme();
+    if (mw->bg_brush) DeleteObject(mw->bg_brush);
+    if (mw->edit_brush) DeleteObject(mw->edit_brush);
+    mw->bg_brush = CreateSolidBrush(theme_colorref(t.window_bg));
+    mw->edit_brush = CreateSolidBrush(theme_colorref(t.edit_bg));
+}
+
+// Called when Windows reports a settings change that may switch light/dark/high contrast.
+void apply_theme(MainWindow* mw) {
+    if (!theme_reload()) return;
+    update_brushes(mw);
+    theme_apply_title_bar(mw->hwnd);
+    RedrawWindow(mw->hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+}
+
+// Background plus the address box frame (everything not covered by a child window).
+void paint_chrome(MainWindow* mw, HDC dc) {
+    RECT rc;
+    GetClientRect(mw->hwnd, &rc);
+    FillRect(dc, &rc, mw->bg_brush);
+
+    const Palette& t = theme();
+    const RECT& f = mw->address_frame;
+    if (f.right <= f.left) return;
+    HPEN pen = CreatePen(PS_SOLID, mw->address_focused ? scale(mw, 2) : 1,
+                         theme_colorref(mw->address_focused ? t.edit_border_focus : t.edit_border));
+    HGDIOBJ old_pen = SelectObject(dc, pen);
+    HGDIOBJ old_brush = SelectObject(dc, mw->edit_brush);
+    const int r = scale(mw, 8);
+    RoundRect(dc, f.left, f.top, f.right, f.bottom, r, r);
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+    DeleteObject(pen);
 }
 
 void focus_address(MainWindow* mw) {
@@ -96,7 +145,7 @@ bool create_children(MainWindow* mw, HINSTANCE inst) {
     mw->back    = make_button(mw, inst, L"←", kIdBack);      // ←
     mw->forward = make_button(mw, inst, L"→", kIdForward);   // →
     mw->up      = make_button(mw, inst, L"↑", kIdUp);        // ↑
-    mw->address = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+    mw->address = CreateWindowExW(0, L"EDIT", L"",
                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
                                   0, 0, 0, 0, mw->hwnd, (HMENU)(INT_PTR)kIdAddress, inst, nullptr);
     mw->list    = file_list_create(mw->hwnd, inst, kIdList);
@@ -106,6 +155,7 @@ bool create_children(MainWindow* mw, HINSTANCE inst) {
     if (!mw->back || !mw->forward || !mw->up || !mw->address || !mw->list || !mw->status) return false;
 
     file_list_set_model(mw->list, mw->model);
+    update_brushes(mw);
     update_font(mw);
     layout(mw);
     return true;
@@ -144,12 +194,44 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SETFOCUS:
         SetFocus(mw->list);
         return 0;
-    case WM_CTLCOLORSTATIC:   // status line: window background instead of dialog grey
-        SetBkColor((HDC)wp, GetSysColor(COLOR_WINDOW));
-        SetTextColor((HDC)wp, GetSysColor(COLOR_WINDOWTEXT));
-        return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+
+    // --- Theme ---
+    case WM_ERASEBKGND:
+        return 1;          // WM_PAINT draws everything (WS_CLIPCHILDREN keeps it off the children)
+    case WM_PRINTCLIENT:   // themed buttons ask the parent to draw what's behind their corners
+        paint_chrome(mw, (HDC)wp);
+        return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        paint_chrome(mw, dc);   // cheap: one fill and one rounded rectangle
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_CTLCOLOREDIT:     // address box
+        SetBkColor((HDC)wp, theme_colorref(theme().edit_bg));
+        SetTextColor((HDC)wp, theme_colorref(theme().edit_text));
+        return (LRESULT)mw->edit_brush;
+    case WM_CTLCOLORSTATIC:   // status line
+        SetBkColor((HDC)wp, theme_colorref(theme().window_bg));
+        SetTextColor((HDC)wp, theme_colorref(theme().text_dim));
+        return (LRESULT)mw->bg_brush;
+    case WM_SETTINGCHANGE:
+        if (theme_is_change_message(wp, lp)) apply_theme(mw);
+        break;
+    case WM_SYSCOLORCHANGE:
+    case WM_THEMECHANGED:
+        apply_theme(mw);
+        break;
 
     case WM_COMMAND:
+        if (LOWORD(wp) == kIdAddress && (HIWORD(wp) == EN_SETFOCUS || HIWORD(wp) == EN_KILLFOCUS)) {
+            mw->address_focused = HIWORD(wp) == EN_SETFOCUS;   // frame shows an accent border while focused
+            RECT f = mw->address_frame;
+            InflateRect(&f, scale(mw, 2), scale(mw, 2));
+            InvalidateRect(hwnd, &f, FALSE);
+            return 0;
+        }
         switch (LOWORD(wp)) {
         case kIdBack:    mw->listener->on_back(); SetFocus(mw->list); return 0;
         case kIdForward: mw->listener->on_forward(); SetFocus(mw->list); return 0;
@@ -177,6 +259,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_NCDESTROY:
         if (mw) {
             if (mw->font) DeleteObject(mw->font);
+            if (mw->bg_brush) DeleteObject(mw->bg_brush);
+            if (mw->edit_brush) DeleteObject(mw->edit_brush);
             delete mw;
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         }
@@ -193,7 +277,7 @@ HWND main_window_create(HINSTANCE inst, MainWindowListener* listener, const Fold
     wc.lpfnWndProc = wnd_proc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.hbrBackground = nullptr;   // painted from the theme (WM_ERASEBKGND)
     wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
     wc.lpszClassName = kClassName;
     if (!RegisterClassExW(&wc)) return nullptr;
@@ -207,6 +291,7 @@ HWND main_window_create(HINSTANCE inst, MainWindowListener* listener, const Fold
                                 CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(1100, dpi, 96), MulDiv(700, dpi, 96),
                                 nullptr, nullptr, inst, mw);
     if (!hwnd) return nullptr;   // WM_NCDESTROY already freed `mw` if creation got that far
+    theme_apply_title_bar(hwnd);  // before showing, so a dark title bar never flashes light
     ShowWindow(hwnd, show);
     UpdateWindow(hwnd);
     return hwnd;

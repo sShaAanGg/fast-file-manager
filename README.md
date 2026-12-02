@@ -60,7 +60,8 @@ and how to fix build problems.
 | Refresh | F5 |
 | Scroll | Mouse wheel or scrollbar |
 
-The status line shows how long the last folder took to list and sort.
+The status line shows how long the last folder took to list and sort. The window follows your
+Windows light/dark setting and switches live when you change it.
 
 ### ffm-bench.exe, the listing benchmark
 
@@ -122,6 +123,8 @@ src/core/format.*         number / size / date / error-message formatting
 src/fs/dir_list.*         directory enumeration (FindFirstFileExW), long-path + UNC/WSL handling
 src/fs/path.*             path normalize / join / parent (drive, UNC and WSL roots)
 src/model/folder_model.*  what's shown: entries, state, back/forward history, Explorer-style sort
+src/ui/d2d.*              shared Direct2D/DirectWrite setup for all custom controls
+src/ui/theme.*            light / dark / high-contrast palettes, following Windows
 src/ui/file_list.*        the custom Direct2D/DirectWrite file list
 src/ui/main_window.*      main window: buttons, address bar, status line, keyboard shortcuts
 src/app/loader.*          dedicated loader thread (decision 0002)

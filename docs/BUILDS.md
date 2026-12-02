@@ -129,6 +129,20 @@ ASan catches out-of-bounds reads/writes (stack, heap and globals), use-after-fre
 use-after-return. It does **not** catch uninitialized reads, integer overflow or data races between
 threads.
 
+### Testing light and dark themes
+
+`ffm.exe` follows the Windows app theme (Settings → Personalization → Colors → *Choose your mode*)
+and switches live when it changes. To try one theme without changing your Windows setting, start it
+with an override:
+
+```powershell
+$env:FFM_THEME = 'light'    # or 'dark'
+.\build\debug\ffm.exe
+Remove-Item Env:FFM_THEME
+```
+
+High contrast (Settings → Accessibility → Contrast themes) overrides both and uses the system colors.
+
 ### Debugging with lldb
 
 `lldb` ships with llvm-mingw. It works like the IntelliJ debugger, but from the command line:
