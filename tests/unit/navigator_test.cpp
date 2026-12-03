@@ -210,6 +210,103 @@ TEST(navigator_wsl_home_request_and_result) {
     CHECK_EQ(nav.model.path, L"\\\\wsl.localhost\\Ubuntu\\home\\me");
 }
 
+// A successful result for `req` listing `names` (all folders).
+static FolderLoad listing(const LoadRequest& req, std::initializer_list<const wchar_t*> names) {
+    FolderLoad r = loaded(req, 0);
+    for (const wchar_t* n : names) r.entries.push_back(FileEntry{ n, 0, 0, FILE_ATTRIBUTE_DIRECTORY });
+    return r;
+}
+
+static void visit_listing(Navigator& nav, const wchar_t* path, std::initializer_list<const wchar_t*> names,
+                          NavKind kind = NavKind::New) {
+    LoadRequest req;
+    if (!navigator_go(nav, path, kind, req)) return;
+    FolderLoad r = listing(req, names);
+    navigator_apply(nav, r);
+}
+
+TEST(navigator_new_folder_starts_with_nothing_selected) {
+    Navigator nav;
+    visit_listing(nav, L"C:\\Windows", { L"a", L"b" });
+    CHECK_EQ(nav.model.selection.count, (size_t)0);
+    CHECK_EQ(nav.model.selection.focus, -1);
+    CHECK_EQ(nav.model.selection.selected.size(), (size_t)2);
+}
+
+TEST(navigator_up_selects_the_folder_you_came_from) {
+    Navigator nav;
+    visit_listing(nav, L"c:\\windows\\system32", { L"drivers" });   // typed in lower case
+    LoadRequest req;
+    CHECK(navigator_up(nav, req));
+    FolderLoad r = listing(req, { L"addins", L"System32", L"Temp" });
+    navigator_apply(nav, r);
+    CHECK_EQ(nav.model.selection.count, (size_t)1);
+    CHECK(selection_is_selected(nav.model.selection, 1));
+    CHECK_EQ(nav.model.selection.focus, 1);
+}
+
+TEST(navigator_back_to_the_parent_selects_the_folder_you_came_from) {
+    Navigator nav;
+    visit_listing(nav, L"C:\\Users", { L"Public", L"me" });
+    visit_listing(nav, L"C:\\Users\\me", { L"Desktop" });
+    LoadRequest req;
+    CHECK(navigator_back(nav, req));
+    FolderLoad r = listing(req, { L"Public", L"me" });
+    navigator_apply(nav, r);
+    CHECK_EQ(nav.model.selection.focus, 1);
+    CHECK_EQ(nav.model.selection.count, (size_t)1);
+}
+
+TEST(navigator_back_to_an_unrelated_folder_selects_nothing) {
+    Navigator nav;
+    visit_listing(nav, L"C:\\Users", { L"me" });
+    visit_listing(nav, L"D:\\Work", { L"x" });
+    LoadRequest req;
+    CHECK(navigator_back(nav, req));
+    FolderLoad r = listing(req, { L"me" });
+    navigator_apply(nav, r);
+    CHECK_EQ(nav.model.selection.count, (size_t)0);
+}
+
+TEST(navigator_up_in_wsl_matches_the_exact_case) {
+    Navigator nav;
+    visit_listing(nav, L"\\\\wsl.localhost\\Ubuntu\\home\\Docs", { L"x" });
+    LoadRequest req;
+    CHECK(navigator_up(nav, req));
+    FolderLoad r = listing(req, { L"docs", L"Docs" });   // two folders in Linux
+    navigator_apply(nav, r);
+    CHECK_EQ(nav.model.selection.focus, 1);
+    CHECK(!selection_is_selected(nav.model.selection, 0));
+}
+
+TEST(navigator_refresh_keeps_the_selection_by_name) {
+    Navigator nav;
+    visit_listing(nav, L"C:\\Work", { L"a", L"b", L"c" });
+    selection_click_with_keys(nav.model.selection, 1, false, false);
+    selection_click_with_keys(nav.model.selection, 2, true, false);
+
+    LoadRequest req;
+    CHECK(navigator_refresh(nav, req));
+    FolderLoad r = listing(req, { L"a", L"aa", L"b", L"c" });   // "aa" appeared meanwhile
+    navigator_apply(nav, r);
+    CHECK_EQ(nav.model.selection.count, (size_t)2);
+    CHECK(selection_is_selected(nav.model.selection, 2));
+    CHECK(selection_is_selected(nav.model.selection, 3));
+    CHECK_EQ(nav.model.selection.focus, 3);
+}
+
+TEST(navigator_failure_keeps_the_selection) {
+    Navigator nav;
+    visit_listing(nav, L"C:\\Work", { L"a", L"b" });
+    selection_click_with_keys(nav.model.selection, 1, false, false);
+    LoadRequest req;
+    navigator_go(nav, L"C:\\missing", NavKind::New, req);
+    FolderLoad r = failed(req);
+    navigator_apply(nav, r);
+    CHECK_EQ(nav.model.selection.count, (size_t)1);
+    CHECK_EQ(nav.model.selection.focus, 1);
+}
+
 TEST(navigator_entry_only_for_a_loaded_folder) {
     Navigator nav;
     CHECK(navigator_entry(nav, 0) == nullptr);

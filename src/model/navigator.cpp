@@ -10,6 +10,19 @@ static void begin(Navigator& nav, NavKind kind, LoadRequest& out) {
     out.generation = nav.generation;
 }
 
+// Arriving in `folder` from `from`: if `from` is directly inside it, selects and focuses that entry.
+static void select_came_from(FolderModel& m, const std::wstring& folder, const std::wstring& from) {
+    std::wstring parent;
+    if (from.empty() || !path_parent(from, parent) || !path_equal(parent, folder)) return;
+    // Compare as paths: the case the user typed may differ from the listing's (except in WSL).
+    for (size_t i = 0; i < m.entries.size(); i++) {
+        if (path_equal(path_join(folder, m.entries[i].name), from)) {
+            selection_click(m.selection, i);
+            return;
+        }
+    }
+}
+
 bool navigator_go(Navigator& nav, const std::wstring& raw_path, NavKind kind, LoadRequest& out) {
     std::wstring path;
     if (!path_normalize(raw_path, path)) return false;
@@ -65,10 +78,17 @@ NavOutcome navigator_apply(Navigator& nav, FolderLoad& load) {
         history_commit(nav.history, m.path, load.path, nav.pending_kind);
         o.list_changed = true;
         o.new_folder = nav.pending_kind != NavKind::Refresh || load.path != m.path;
+
+        SelectionNames kept;
+        if (!o.new_folder) kept = selection_names(m.selection, m.entries);
+        const std::wstring from = m.path;
         m.path = load.path;
         m.entries.swap(load.entries);
         m.state = FolderState::Loaded;
         m.error = 0;
+        selection_reset(m.selection, m.entries.size());
+        if (!o.new_folder) selection_restore(m.selection, m.entries, kept);
+        else select_came_from(m, m.path, from);
         return o;
     }
 
@@ -83,6 +103,7 @@ NavOutcome navigator_apply(Navigator& nav, FolderLoad& load) {
         m.error = load.error;
         m.error_path = load.path;
         m.entries.clear();
+        selection_reset(m.selection, 0);
         o.list_changed = true;
         o.new_folder = true;
     }

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "fs/dir_list.h"
+#include "model/selection.h"
 
 enum class FolderState {
     Empty,    // nothing loaded yet
@@ -18,6 +19,7 @@ enum class FolderState {
 struct FolderModel {
     std::wstring path;                 // folder being shown (normalized); empty before the first load
     std::vector<FileEntry> entries;    // sorted with sort_entries()
+    Selection selection;               // selected rows and the focused row, indexes into `entries`
     FolderState state = FolderState::Empty;
     DWORD error = 0;                   // when state == Error
     std::wstring error_path;           // when state == Error

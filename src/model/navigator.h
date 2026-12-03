@@ -68,6 +68,11 @@ struct NavOutcome {
 };
 
 // Applies a result from the loader. Takes the entries out of `load`.
+// The selection of the new folder follows Explorer:
+//   - a refresh (F5) keeps the same names selected and the same one focused;
+//   - arriving in the folder that contains the previous one (Up, or Back after opening a
+//     subfolder) selects and focuses the folder you came from;
+//   - otherwise nothing is selected.
 NavOutcome navigator_apply(Navigator& nav, FolderLoad& load);
 
 // The "Loading…" delay passed. Returns true if a navigation is still in flight, in which case
