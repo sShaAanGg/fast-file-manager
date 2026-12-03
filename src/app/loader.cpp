@@ -12,10 +12,7 @@ struct Loader {
     SRWLOCK lock = SRWLOCK_INIT;
     CONDITION_VARIABLE wake = CONDITION_VARIABLE_INIT;
     bool has_request = false;
-    std::wstring request_path;      // the single request slot ("latest wins")
-    std::wstring request_distro;    // non-empty: resolve this distro's home first, then list it
-    uint32_t request_uid = 0;
-    uint64_t request_generation = 0;
+    LoadRequest request;            // the single request slot ("latest wins")
     bool busy = false;              // worker is listing/sorting `busy_generation`
     uint64_t busy_generation = 0;
     bool stop = false;
@@ -35,11 +32,11 @@ static DWORD WINAPI loader_main(void* arg) {
             ReleaseSRWLockExclusive(&l->lock);
             break;
         }
-        LoadResult* r = new LoadResult();
-        r->path.swap(l->request_path);
-        r->wsl_home_distro.swap(l->request_distro);
-        const uint32_t uid = l->request_uid;
-        r->generation = l->request_generation;
+        FolderLoad* r = new FolderLoad();
+        r->path.swap(l->request.path);
+        r->wsl_home_distro.swap(l->request.wsl_distro);
+        const uint32_t uid = l->request.wsl_uid;
+        r->generation = l->request.generation;
         l->has_request = false;
         l->busy = true;
         l->busy_generation = r->generation;
@@ -83,21 +80,13 @@ Loader* loader_start(HWND notify) {
     return l;
 }
 
-void loader_request(Loader* l, const std::wstring& path, uint64_t generation) {
-    loader_request_wsl_home(l, path, std::wstring(), 0, generation);
-}
-
-void loader_request_wsl_home(Loader* l, const std::wstring& root, const std::wstring& distro, uint32_t uid,
-                             uint64_t generation) {
+void loader_request(Loader* l, const LoadRequest& request) {
     AcquireSRWLockExclusive(&l->lock);
-    l->request_path = root;   // replaced by the resolved home when `distro` is set
-    l->request_distro = distro;
-    l->request_uid = uid;
-    l->request_generation = generation;
+    l->request = request;   // for a WSL home, `path` is replaced by the resolved home
     l->has_request = true;
     // Abort the older job's blocking I/O. Safe to do under the lock: the worker can only
     // start a *new* job after taking the lock, so the I/O cancelled here belongs to the old one.
-    if (l->busy && l->busy_generation < generation) CancelSynchronousIo(l->thread);
+    if (l->busy && l->busy_generation < request.generation) CancelSynchronousIo(l->thread);
     ReleaseSRWLockExclusive(&l->lock);
     WakeConditionVariable(&l->wake);
 }
