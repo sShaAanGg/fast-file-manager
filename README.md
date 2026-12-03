@@ -34,14 +34,15 @@ admin rights needed.
 From the project root, in PowerShell:
 
 ```powershell
-.\build.ps1             # debug build of all programs -> build\debug\
-.\build.ps1 -CompileDb  # (optional) write compile_commands.json for clangd in your editor
+.\build.ps1                        # debug build of all programs -> build\debug\
+.\build.ps1 -Target ffm-tests -Run # build and run the unit tests
+.\build.ps1 -CompileDb             # (optional) write compile_commands.json for clangd in your editor
 ```
 
-There are two programs (`ffm.exe`, the file manager; `ffm-bench.exe`, the listing benchmark) and
-three builds (`debug`, `profile`, `release`). **[BUILDS.md](BUILDS.md)** explains
-when to use each one, how to read AddressSanitizer reports, how to debug with lldb, how to profile,
-and how to fix build problems.
+There are three programs (`ffm.exe`, the file manager; `ffm-bench.exe`, the listing benchmark;
+`ffm-tests.exe`, the unit tests) and three builds (`debug`, `profile`, `release`).
+**[BUILDS.md](BUILDS.md)** explains when to use each one, how to run the unit and GUI tests, how to
+read AddressSanitizer reports, how to debug with lldb, how to profile, and how to fix build problems.
 
 ## Run
 
@@ -64,13 +65,13 @@ and how to fix build problems.
 | Open a pinned folder or WSL distro | Click it in the sidebar |
 | Unpin from the sidebar | Right-click the pinned folder → *Unpin* |
 | Reload the WSL distro list | F5 |
+| Scroll | Mouse wheel or scrollbar |
 
 **Sidebar.** *Pinned* starts with Explorer's defaults (Desktop, Downloads, Documents, Pictures, your
 user folder). Pins are saved in `%APPDATA%\ffm\pinned.txt`, one path per line, and you can edit it
 by hand. *WSL* lists each installed distro (read from the registry, so starting `ffm` never boots
 one) with its root and its home folder. The first click on *Home* finds your Linux home folder and
 boots the distro if it isn't running.
-| Scroll | Mouse wheel or scrollbar |
 
 The status line shows how long the last folder took to list and sort. The window follows your
 Windows light/dark setting and switches live when you change it.
@@ -152,7 +153,7 @@ fast-file-manager/
 │   ├── app/                 wiring: owns the state, threads and message loop
 │   │   ├── app.*            navigation, loader results, sidebar actions, message loop
 │   │   ├── loader.*         dedicated folder-loading thread (decision 0002)
-│   │   ├── pins_file.*      load/save %APPDATA%\ffm\pinned.txt
+│   │   ├── pins_file.*      read/write %APPDATA%\ffm\pinned.txt (parsing is in model/sidebar)
 │   │   └── ffm.rc, ffm.manifest   per-monitor DPI, long paths, themed controls
 │   ├── core/
 │   │   ├── format.*         number / size / date / error-message formatting
@@ -162,7 +163,7 @@ fast-file-manager/
 │   │   └── path.*           normalize / join / parent / compare (drive, UNC and WSL roots)
 │   ├── model/
 │   │   ├── folder_model.*   what's shown: entries, state, back/forward history, sort
-│   │   └── sidebar.*        sidebar data: pinned folders, WSL entries, current item
+│   │   └── sidebar.*        sidebar data: pinned folders (+ pinned.txt text), WSL entries, current item
 │   ├── platform/
 │   │   ├── known_folders.*  Desktop, Downloads, ... and %APPDATA% via Windows known folders
 │   │   └── wsl.*            WSL distros from the registry; home folder from /etc/passwd
@@ -175,10 +176,13 @@ fast-file-manager/
 │       ├── scrollbar.*      slim scrollbar that widens on hover
 │       ├── sidebar.*        pinned folders and WSL distros
 │       └── theme.*          light / dark / high-contrast palettes, following Windows
+├── tests/                   decision 0008
+│   ├── unit/                ffm-tests.exe: test.h (TEST / CHECK macros), one *_test.cpp per area
+│   └── gui/                 scripts that drive the real window; run_all.ps1 runs them all
 ├── tools/
 │   └── bench_list.cpp       ffm-bench.exe entry point
 ├── BUILDS.md                using the builds: debugging, profiling, benchmarking
-├── build.ps1                build script (debug / profile / release; ffm / ffm-bench; -CompileDb)
+├── build.ps1                build script (debug / profile / release; ffm / ffm-bench / ffm-tests; -CompileDb)
 ├── LICENSE
 └── README.md
 ```
