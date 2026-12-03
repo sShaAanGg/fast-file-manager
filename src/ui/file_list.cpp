@@ -339,6 +339,13 @@ void file_list_model_changed(HWND list, bool reset_scroll) {
     InvalidateRect(list, nullptr, FALSE);
 }
 
+void file_list_show_focus(HWND list) {
+    if (FileList* fl = from_hwnd(list)) {
+        fl->focus_visible = true;
+        InvalidateRect(list, nullptr, FALSE);
+    }
+}
+
 void file_list_selection_changed(HWND list, bool reveal_focus) {
     FileList* fl = from_hwnd(list);
     if (!fl) return;

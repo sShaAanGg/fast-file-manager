@@ -73,3 +73,29 @@ void sidebar_set_current(SidebarModel& model, const std::wstring& path) {
         }
     }
 }
+
+int sidebar_step(const SidebarModel& model, int from, int delta) {
+    const int n = (int)model.items.size();
+    auto usable = [&](int i) { return model.items[i].kind != SidebarItemKind::Heading; };
+    int first = -1, last = -1;
+    for (int i = 0; i < n; i++) {
+        if (!usable(i)) continue;
+        if (first < 0) first = i;
+        last = i;
+    }
+    if (first < 0) return -1;
+    if (from < 0 || from >= n) return first;
+
+    if (delta == 0) {   // the item itself, or the nearest one after it (else before it)
+        for (int i = from; i < n; i++) if (usable(i)) return i;
+        return last;
+    }
+    const int dir = delta > 0 ? 1 : -1;
+    int at = from, left = delta > 0 ? delta : -delta;
+    for (int i = from + dir; i >= 0 && i < n && left > 0; i += dir) {
+        if (!usable(i)) continue;
+        at = i;
+        left--;
+    }
+    return usable(at) ? at : sidebar_step(model, from, 0);
+}

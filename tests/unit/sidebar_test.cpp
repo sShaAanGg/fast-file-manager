@@ -137,3 +137,43 @@ TEST(sidebar_current_follows_the_folder_shown) {
     sidebar_set_current(m, L"");   // nothing loaded: never matches the unresolved, empty paths
     CHECK_EQ(m.current, -1);
 }
+
+// Heading, A, B, Heading, C, D (indexes 0..5).
+static SidebarModel stepping_model() {
+    SidebarModel m;
+    m.items.push_back({ SidebarItemKind::Heading, L"Pinned", L"", 0, 0 });
+    m.items.push_back({ SidebarItemKind::Pinned, L"A", L"C:\\A", 0, 0 });
+    m.items.push_back({ SidebarItemKind::Pinned, L"B", L"C:\\B", 1, 0 });
+    m.items.push_back({ SidebarItemKind::Heading, L"WSL", L"", 0, 0 });
+    m.items.push_back({ SidebarItemKind::WslRoot, L"C", L"\\\\wsl.localhost\\C", 0, 0 });
+    m.items.push_back({ SidebarItemKind::WslHome, L"D", L"", 0, 1 });
+    return m;
+}
+
+TEST(sidebar_step_skips_headings_and_clamps) {
+    const SidebarModel m = stepping_model();
+    CHECK_EQ(sidebar_step(m, 1, 1), 2);
+    CHECK_EQ(sidebar_step(m, 2, 1), 4);     // over the WSL heading
+    CHECK_EQ(sidebar_step(m, 4, -1), 2);
+    CHECK_EQ(sidebar_step(m, 1, -1), 1);    // stays on the first item, not the heading
+    CHECK_EQ(sidebar_step(m, 5, 1), 5);
+    CHECK_EQ(sidebar_step(m, 2, 1000), 5);  // End
+    CHECK_EQ(sidebar_step(m, 4, -1000), 1); // Home
+}
+
+TEST(sidebar_step_from_nowhere_or_a_heading) {
+    const SidebarModel m = stepping_model();
+    CHECK_EQ(sidebar_step(m, -1, 1), 1);
+    CHECK_EQ(sidebar_step(m, 99, 0), 1);
+    CHECK_EQ(sidebar_step(m, 3, 0), 4);     // a heading: the next item
+    CHECK_EQ(sidebar_step(m, 2, 0), 2);
+
+    SidebarModel trailing = m;              // a heading with nothing after it
+    trailing.items.push_back({ SidebarItemKind::Heading, L"Empty", L"", 0, 0 });
+    CHECK_EQ(sidebar_step(trailing, 6, 0), 5);
+
+    SidebarModel only_headings;
+    only_headings.items.push_back({ SidebarItemKind::Heading, L"Pinned", L"", 0, 0 });
+    CHECK_EQ(sidebar_step(only_headings, 0, 1), -1);
+    CHECK_EQ(sidebar_step(SidebarModel(), -1, 1), -1);
+}

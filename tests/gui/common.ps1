@@ -34,6 +34,15 @@ public static class FfmGui {
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+    [StructLayout(LayoutKind.Sequential)] public struct GUITHREADINFO {
+        public int cbSize, flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public RECT caretRect; }
+    [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO g);
+    // The window with the keyboard focus in the thread that owns `top` (works across processes).
+    public static IntPtr Focus(IntPtr top) {
+        uint pid; uint tid = GetWindowThreadProcessId(top, out pid);
+        var g = new GUITHREADINFO(); g.cbSize = Marshal.SizeOf(g);
+        return GetGUIThreadInfo(tid, ref g) ? g.focus : IntPtr.Zero;
+    }
     public static IntPtr FindTop(uint pid, string cls) {
         IntPtr found = IntPtr.Zero;
         EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p);
@@ -135,6 +144,12 @@ function Complete-GuiTest {
 function Get-Title   { [FfmGui]::Text($script:Main) }
 function Get-Address { [FfmGui]::Text($script:Edit) }
 function Get-StatusText { [FfmGui]::Text($script:Status) }
+# 'address', 'sidebar', 'list', or the class name of whatever else has the keyboard focus.
+function Get-FocusName {
+    $f = [FfmGui]::Focus($script:Main)
+    if ($f -eq $script:Edit) { 'address' } elseif ($f -eq $script:Side) { 'sidebar' }
+    elseif ($f -eq $script:List) { 'list' } elseif ($f -eq [IntPtr]::Zero) { 'none' } else { [FfmGui]::Cls($f) }
+}
 # 'on'/'off' for back, forward, up, pin.
 function Get-NavState { ($script:Buttons | ForEach-Object { if ([FfmGui]::IsWindowEnabled($_)) { 'on' } else { 'off' } }) -join '/' }
 

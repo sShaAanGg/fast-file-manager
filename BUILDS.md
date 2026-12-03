@@ -132,7 +132,7 @@ TEST(path_parent_of_a_drive_root_is_none) {
 the title, address bar, status line, button states and `pinned.txt`. They need your desktop: don't
 use the mouse or keyboard over their windows while they run. Run them before committing UI changes.
 
-- `run_all.ps1` runs `navigation.ps1`, `controls.ps1` and `sidebar.ps1`; each can also run alone.
+- `run_all.ps1` runs `navigation.ps1`, `controls.ps1`, `sidebar.ps1`, `selection.ps1` and `keyboard.ps1`; each can also run alone.
 - `-Exe build\release\ffm.exe` tests another build (default: the debug build, so ASan reports
   count as failures). `-SkipWsl` skips the steps that open WSL folders (they may boot a distro).
 - They always set `FFM_CONFIG_DIR` to a fresh folder, so your real pins are never touched.

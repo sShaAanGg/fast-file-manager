@@ -3,9 +3,14 @@
 // flat list with section headings. It only *reads* the model; the owner changes it and calls
 // sidebar_model_changed().
 //
+// Keyboard (when it has the focus, reached with Tab): Up/Down/Home/End move a cursor over the
+// items, drawn as a focus ring; Enter opens the item; the context-menu key or Shift+F10 opens
+// its menu. The cursor starts on the current folder's item.
+//
 // Notifications sent to the parent window:
-//   WM_SIDEBAR_ACTIVATE   wParam = item index                     (item clicked)
-//   WM_SIDEBAR_CONTEXT    wParam = item index, lParam = screen point (MAKELPARAM)   (item right-clicked)
+//   WM_SIDEBAR_ACTIVATE   wParam = item index; lParam = 1 from the keyboard, 0 from a click
+//   WM_SIDEBAR_CONTEXT    wParam = item index, lParam = screen point (MAKELPARAM)
+//                         (item right-clicked, or the menu key pressed)
 
 #include <windows.h>
 

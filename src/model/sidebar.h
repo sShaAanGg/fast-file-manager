@@ -57,3 +57,9 @@ void sidebar_build(SidebarModel& model, const PinnedFolders& pins, const std::ve
 
 // Points `current` at the first item whose path equals `path` (or -1).
 void sidebar_set_current(SidebarModel& model, const std::wstring& path);
+
+// Keyboard movement over the items, skipping headings: the item `delta` items away from `from`,
+// stopping at the first or last one (Home / End: pass a huge delta). `delta` 0 returns `from`
+// itself, or the nearest item after it (then before it) if `from` is a heading. With no valid
+// `from`, returns the first item. Returns -1 if there are no items.
+int sidebar_step(const SidebarModel& model, int from, int delta);

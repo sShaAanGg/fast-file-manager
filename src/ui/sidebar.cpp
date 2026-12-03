@@ -41,6 +41,7 @@ struct Sidebar {
     ScrollView scroll;
     const SidebarModel* model = nullptr;
     HoverItem hover;           // item under the mouse (never a heading)
+    int cursor = -1;           // keyboard cursor (never a heading), or -1
 };
 
 Sidebar* from_hwnd(HWND hwnd) { return control_state<Sidebar>(hwnd); }
@@ -79,6 +80,29 @@ int hit_test(const Sidebar* sb, int y_px) {
     return -1;
 }
 
+// Top of item `index` in the content, DIPs.
+float item_top(const Sidebar* sb, size_t index) {
+    float y = kTopPad;
+    for (size_t i = 0; i < index && i < item_count(sb); i++) y += item_height(sb->model->items[i]);
+    return y;
+}
+
+// Scrolls as little as possible to show the cursor's item.
+void reveal_cursor(Sidebar* sb) {
+    if (sb->cursor < 0) return;
+    const int top = (int)item_top(sb, (size_t)sb->cursor);
+    const int bottom = top + (int)kItemH, page = sb->scroll.page;
+    if (top < sb->scroll.pos) scroll_view_scroll_to(sb->scroll, top);
+    else if (bottom > sb->scroll.pos + page) scroll_view_scroll_to(sb->scroll, bottom - page);
+}
+
+void move_cursor(Sidebar* sb, int to) {
+    if (to < 0 || to == sb->cursor) return;
+    sb->cursor = to;
+    reveal_cursor(sb);
+    InvalidateRect(sb->surface.hwnd, nullptr, FALSE);
+}
+
 // The items or the window size changed: re-measure and keep the scrollbar in step.
 void layout(Sidebar* sb) {
     scroll_view_layout(sb->scroll, sb->surface, content_height(sb), view_height(sb), 0);
@@ -100,6 +124,7 @@ void paint(Sidebar* sb) {
     s.rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);   // icons (see ui/button)
 
     const D2D1_SIZE_F size = surface_size_dip(s);
+    const bool focused = GetFocus() == s.hwnd;
     const float right = size.width - (scroll_view_needed(sb->scroll) ? kScrollbarWidthDip : 0.0f);
     float y = kTopPad - (float)sb->scroll.pos;
     for (size_t i = 0; i < item_count(sb) && y < size.height; i++) {
@@ -117,6 +142,12 @@ void paint(Sidebar* sb) {
                     surface_fill_rounded(s, row, 4.0f, current ? t.button_pressed_bg : t.button_hover_bg);
                 if (current)   // accent bar, like the Windows 11 navigation pane
                     surface_fill_rounded(s, D2D1::RectF(kPadX, y + h / 2 - 8, kPadX + 3, y + h / 2 + 8), 1.5f, t.accent);
+                if (focused && sb->cursor == (int)i) {   // keyboard cursor: just outside the item, clear of the accent bar
+                    s.brush->SetColor(d2d_color(t.focus_ring));
+                    s.rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(row.left - 2.5f, row.top - 0.5f,
+                                                                             row.right + 2.5f, row.bottom + 0.5f), 5.0f, 5.0f),
+                                               s.brush, 1.0f);
+                }
 
                 const uint32_t color = (current || hovered) && t.high_contrast ? t.hover_text : t.text;
                 surface_text(s, std::wstring(1, icon_for(it.kind)), g.icon,
@@ -174,6 +205,38 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (item >= 0) SendMessageW(GetParent(hwnd), WM_SIDEBAR_ACTIVATE, (WPARAM)item, 0);
         return 0;
     }
+    case WM_SETFOCUS:   // reached with Tab: start on the current folder's item, or the first one
+        if (sb->model) {
+            const int start = sb->cursor >= 0 ? sb->cursor : sb->model->current;
+            sb->cursor = sidebar_step(*sb->model, start, 0);
+            reveal_cursor(sb);
+        }
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    case WM_KILLFOCUS:
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    case WM_KEYDOWN:
+        if (!sb->model) break;
+        switch (wp) {
+        case VK_UP:   move_cursor(sb, sidebar_step(*sb->model, sb->cursor, -1)); return 0;
+        case VK_DOWN: move_cursor(sb, sidebar_step(*sb->model, sb->cursor, 1)); return 0;
+        case VK_HOME: move_cursor(sb, sidebar_step(*sb->model, sb->cursor, -(int)item_count(sb))); return 0;
+        case VK_END:  move_cursor(sb, sidebar_step(*sb->model, sb->cursor, (int)item_count(sb))); return 0;
+        case VK_RETURN:
+            if (sb->cursor >= 0) SendMessageW(GetParent(hwnd), WM_SIDEBAR_ACTIVATE, (WPARAM)sb->cursor, 1);
+            return 0;
+        }
+        break;
+    case WM_CONTEXTMENU:   // lParam -1: the menu key or Shift+F10 (right-clicks are handled below)
+        if (lp == -1 && sb->cursor >= 0) {
+            POINT pt = { 0, 0 };
+            pt.x = (LONG)(surface_px(sb->surface, kTextX));
+            pt.y = (LONG)(surface_px(sb->surface, item_top(sb, (size_t)sb->cursor) - (float)sb->scroll.pos + kItemH));
+            ClientToScreen(hwnd, &pt);
+            SendMessageW(GetParent(hwnd), WM_SIDEBAR_CONTEXT, (WPARAM)sb->cursor, MAKELPARAM(pt.x, pt.y));
+        }
+        return 0;
     case WM_RBUTTONUP: {
         int item = hit_test(sb, GET_Y_LPARAM(lp));
         if (item >= 0) {
@@ -191,7 +254,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 HWND sidebar_create(HWND parent, HINSTANCE inst, int control_id) {
     if (!init_shared() || !control_register_class(inst, kClassName, wnd_proc)) return nullptr;
-    return CreateWindowExW(0, kClassName, L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, 0, 0, parent,
+    return CreateWindowExW(0, kClassName, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN, 0, 0, 0, 0, parent,
                            (HMENU)(INT_PTR)control_id, inst, nullptr);
 }
 
@@ -206,6 +269,10 @@ void sidebar_model_changed(HWND hwnd) {
     Sidebar* sb = from_hwnd(hwnd);
     if (!sb) return;
     hover_item_reset(sb->hover);
+    if (sb->cursor >= 0 && sb->model) {   // e.g. after an unpin: stay near the same place
+        const int last = (int)item_count(sb) - 1;
+        sb->cursor = last < 0 ? -1 : sidebar_step(*sb->model, std::min(sb->cursor, last), 0);
+    }
     layout(sb);
     InvalidateRect(hwnd, nullptr, FALSE);
 }

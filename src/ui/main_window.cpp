@@ -149,6 +149,18 @@ void focus_address(MainWindow* mw) {
     SendMessageW(mw->address, EM_SETSEL, 0, -1);
 }
 
+// Tab / Shift+Tab: address bar -> sidebar -> list -> address bar. (The toolbar buttons have
+// keyboard shortcuts instead: Alt+arrows; Explorer skips them too.)
+void cycle_focus(MainWindow* mw, HWND from, bool backward) {
+    const HWND stops[] = { mw->address, mw->sidebar, mw->list };
+    int at = 2;   // from anywhere else (a button), Tab goes to the address bar
+    for (int i = 0; i < 3; i++) if (stops[i] == from) at = i;
+    const HWND to = stops[(at + (backward ? 2 : 1)) % 3];
+    if (to == mw->address) focus_address(mw);
+    else SetFocus(to);
+    if (to == mw->list) file_list_show_focus(mw->list);
+}
+
 std::wstring window_text(HWND hwnd) {
     int n = GetWindowTextLengthW(hwnd);
     std::wstring s(n + 1, L'\0');
@@ -258,7 +270,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_SIDEBAR_ACTIVATE:
         mw->listener->on_sidebar_activate((size_t)wp);
-        SetFocus(mw->list);
+        if (!lp) SetFocus(mw->list);   // a click moves on to the list; the keyboard stays, as in Explorer
         return 0;
     case WM_SIDEBAR_CONTEXT: {
         const size_t i = (size_t)wp;
@@ -373,6 +385,12 @@ bool main_window_pretranslate(HWND main, MSG* msg) {
         case VK_F5:
             mw->listener->on_refresh();
             return true;
+        case VK_TAB:
+            if (!ctrl) {
+                cycle_focus(mw, msg->hwnd, GetKeyState(VK_SHIFT) < 0);
+                return true;
+            }
+            break;
         case VK_F4:
             focus_address(mw);
             return true;

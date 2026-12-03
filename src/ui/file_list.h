@@ -34,5 +34,8 @@ void file_list_set_model(HWND list, const FolderModel* model);
 // starts at the top, or at the focused row if the model has one (e.g. the folder you came from).
 void file_list_model_changed(HWND list, bool reset_scroll);
 
+// Shows the focus rectangle, as after a key press (the focus arrived with Tab).
+void file_list_show_focus(HWND list);
+
 // Call after changing only the selection or focus. `reveal_focus`: scroll the focused row into view.
 void file_list_selection_changed(HWND list, bool reveal_focus);
