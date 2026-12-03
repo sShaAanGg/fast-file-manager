@@ -168,7 +168,8 @@ docs/decisions/        architecture decision records
 ```
 
 The code is organized in layers (`core → fs → model → ui/platform → app`); see
-[docs/decisions/0003](docs/decisions/0003-layered-module-layout.md) for the rules.
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for diagrams of the modules, threads and how a folder is
+loaded, and [docs/decisions/](docs/decisions/) for why it's built this way.
 
 ## License
 
