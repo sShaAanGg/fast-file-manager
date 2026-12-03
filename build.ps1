@@ -169,7 +169,12 @@ foreach ($p in $programs) {
 # run even if llvm-mingw\bin is not on PATH (otherwise: exit 0xC0000135, DLL not found).
 if ($Config -eq 'debug' -and $built.Count -gt 0) {
     foreach ($dll in 'libclang_rt.asan_dynamic-x86_64.dll', 'libc++.dll', 'libunwind.dll') {
-        Copy-Item (Join-Path $llvmBin $dll) $outDir -Force
+        # Skip an up-to-date copy: a running debug ffm.exe keeps these loaded (and locked),
+        # which would otherwise fail the build of the *other* programs.
+        $from = Get-Item (Join-Path $llvmBin $dll)
+        $to = Get-Item (Join-Path $outDir $dll) -ErrorAction SilentlyContinue
+        if ($to -and $to.Length -eq $from.Length -and $to.LastWriteTimeUtc -eq $from.LastWriteTimeUtc) { continue }
+        Copy-Item $from.FullName $outDir -Force
     }
 }
 
