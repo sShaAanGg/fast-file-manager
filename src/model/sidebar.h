@@ -19,6 +19,15 @@ bool pins_contains(const PinnedFolders& pins, const std::wstring& path);
 // Pins `path` (appended at the end) or unpins it if already pinned. Returns true if it is now pinned.
 bool pins_toggle(PinnedFolders& pins, const std::wstring& path);
 
+// The text of pinned.txt (decision 0006), one path per line, already decoded from UTF-8.
+// Keeps absolute paths (drive or UNC) only, normalized, in file order, without duplicates.
+// Skips blank and relative lines; tolerates a leading byte-order mark and CRLF line ends.
+// Empty text gives no pins. (Reading and writing the file is app/pins_file's job.)
+void pins_parse(const std::wstring& text, PinnedFolders& pins);
+
+// The text to save in pinned.txt: one path per line, each ending in CRLF.
+std::wstring pins_format(const PinnedFolders& pins);
+
 // What the sidebar knows about a WSL distro (filled in by the app from platform/wsl).
 struct SidebarDistro {
     std::wstring name;        // "Ubuntu"

@@ -1,5 +1,7 @@
 #include "model/sidebar.h"
 
+#include <wctype.h>
+
 #include <algorithm>
 
 #include "fs/path.h"
@@ -18,6 +20,29 @@ bool pins_toggle(PinnedFolders& pins, const std::wstring& path) {
     }
     pins.paths.push_back(path);
     return true;
+}
+
+void pins_parse(const std::wstring& text, PinnedFolders& pins) {
+    pins.paths.clear();
+    size_t start = (!text.empty() && text[0] == L'﻿') ? 1 : 0;   // UTF-8 BOM (Notepad), decoded
+    while (start < text.size()) {
+        size_t end = text.find(L'\n', start);
+        if (end == std::wstring::npos) end = text.size();
+        std::wstring line = text.substr(start, end - start);
+        start = end + 1;
+        while (!line.empty() && iswspace(line.back())) line.pop_back();   // includes the '\r' of CRLF
+        // Only absolute paths (drive or UNC): a stray relative line would otherwise resolve
+        // against the current directory.
+        const bool absolute = line.size() >= 3 && (line[1] == L':' || (line[0] == L'\\' && line[1] == L'\\'));
+        std::wstring norm;
+        if (absolute && path_normalize(line, norm) && !pins_contains(pins, norm)) pins.paths.push_back(norm);
+    }
+}
+
+std::wstring pins_format(const PinnedFolders& pins) {
+    std::wstring text;
+    for (const std::wstring& p : pins.paths) text += p + L"\r\n";
+    return text;
 }
 
 void sidebar_build(SidebarModel& model, const PinnedFolders& pins, const std::vector<SidebarDistro>& distros,

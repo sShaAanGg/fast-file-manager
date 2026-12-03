@@ -43,29 +43,13 @@ void pins_load(PinnedFolders& pins) {
         load_defaults(pins);
         return;
     }
-    if (data.compare(0, 3, "\xEF\xBB\xBF") == 0) data.erase(0, 3);   // tolerate a UTF-8 BOM (Notepad)
-
-    std::wstring text;
+    std::wstring text;   // a UTF-8 BOM (Notepad) decodes to U+FEFF, which pins_parse skips
     if (!data.empty()) {
         int n = MultiByteToWideChar(CP_UTF8, 0, data.data(), (int)data.size(), nullptr, 0);
         text.resize(n);
         MultiByteToWideChar(CP_UTF8, 0, data.data(), (int)data.size(), &text[0], n);
     }
-
-    pins.paths.clear();
-    size_t start = 0;
-    while (start <= text.size()) {
-        size_t end = text.find(L'\n', start);
-        if (end == std::wstring::npos) end = text.size();
-        std::wstring line = text.substr(start, end - start);
-        start = end + 1;
-        while (!line.empty() && (line.back() == L'\r' || iswspace(line.back()))) line.pop_back();
-        // Only absolute paths (drive or UNC); a stray relative line would otherwise resolve
-        // against the current directory. Blank lines are skipped too.
-        const bool absolute = line.size() >= 3 && (line[1] == L':' || (line[0] == L'\\' && line[1] == L'\\'));
-        std::wstring norm;
-        if (absolute && path_normalize(line, norm) && !pins_contains(pins, norm)) pins.paths.push_back(norm);
-    }
+    pins_parse(text, pins);
 }
 
 bool pins_save(const PinnedFolders& pins) {
@@ -73,8 +57,7 @@ bool pins_save(const PinnedFolders& pins) {
     if (file.empty()) return false;
     CreateDirectoryW(known_folders_config_dir().c_str(), nullptr);   // fine if it exists
 
-    std::wstring text;
-    for (const std::wstring& p : pins.paths) text += p + L"\r\n";
+    const std::wstring text = pins_format(pins);
     std::string data;
     if (!text.empty()) {
         int n = WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(), nullptr, 0, nullptr, nullptr);
