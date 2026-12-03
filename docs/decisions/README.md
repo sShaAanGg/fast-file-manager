@@ -13,6 +13,7 @@ if a decision is reversed, a new record supersedes the old one and the old one's
 | [0005](0005-custom-controls-as-child-windows.md) | Build custom controls as one child window each | Accepted |
 | [0006](0006-sidebar-pinned-folders-and-wsl.md) | Sidebar with pinned folders and WSL distros | Accepted |
 | [0007](0007-opening-files-and-folders.md) | Open files with their apps on short-lived threads; Open / Open with… menu | Accepted |
+| [0008](0008-tests.md) | Unit tests as a third program; GUI test scripts in the repo | Accepted |
 
 ## Format
 
