@@ -34,7 +34,8 @@ admin rights needed.
 From the project root, in PowerShell:
 
 ```powershell
-.\build.ps1        # debug build of all programs -> build\debug\
+.\build.ps1             # debug build of all programs -> build\debug\
+.\build.ps1 -CompileDb  # (optional) write compile_commands.json for clangd in your editor
 ```
 
 There are two programs (`ffm.exe`, the file manager; `ffm-bench.exe`, the listing benchmark) and
@@ -177,7 +178,7 @@ fast-file-manager/
 ├── tools/
 │   └── bench_list.cpp       ffm-bench.exe entry point
 ├── BUILDS.md                using the builds: debugging, profiling, benchmarking
-├── build.ps1                build script (debug / profile / release; ffm / ffm-bench)
+├── build.ps1                build script (debug / profile / release; ffm / ffm-bench; -CompileDb)
 ├── LICENSE
 └── README.md
 ```

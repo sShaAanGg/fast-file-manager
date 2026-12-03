@@ -6,6 +6,7 @@
 #   .\build.ps1 -Config release
 #   .\build.ps1 -Target ffm-bench        # build only one program
 #   .\build.ps1 -Target ffm-bench -Run -- C:\Windows\System32   # build it, then run with arguments
+#   .\build.ps1 -CompileDb               # write compile_commands.json for clangd (no build)
 #
 # If scripts are blocked by execution policy, run:
 #   powershell -ExecutionPolicy Bypass -File .\build.ps1
@@ -19,6 +20,7 @@ param(
     [ValidateSet('all', 'ffm', 'ffm-bench')]
     [string]$Target = 'all',
     [switch]$Run,
+    [switch]$CompileDb,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$RunArgs
 )
@@ -26,6 +28,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 
+if ($Run -and $CompileDb) { throw '-CompileDb only writes compile_commands.json; it does not build, so it cannot -Run.' }
 if ($Run -and $Target -eq 'all') { throw '-Run needs a single program: add -Target ffm or -Target ffm-bench.' }
 
 # --- Programs -----------------------------------------------------------------
@@ -80,6 +83,42 @@ if ($Config -ne 'release') { $linkFlags += '-Wl,--pdb=' }   # write <name>.pdb n
 # Not for debug: ASan needs the dynamic runtime, so we copy those DLLs instead (below).
 if ($Config -ne 'debug') { $linkFlags += '-static' }
 
+# The .cpp files compiled into a program: its entry file + every .cpp under its Dirs.
+function Get-Sources($p) {
+    $files = @(Join-Path $root $p.Entry) + @(foreach ($d in $p.Dirs) {
+        Get-ChildItem (Join-Path $root $d) -Filter *.cpp -Recurse | ForEach-Object FullName
+    })
+    # The leading comma stops PowerShell from unrolling the array on return; @( ) keeps a
+    # single file an array, otherwise @sources would splat it character-by-character.
+    return , @($files | Select-Object -Unique)   # entry may also live under a listed dir
+}
+
+# --- Compilation database (for clangd) ----------------------------------------
+# One entry per .cpp file, with the same compiler and flags as the build below.
+# Always covers every program (-Target is ignored), so the editor knows all files.
+if ($CompileDb) {
+    if ($PSBoundParameters.ContainsKey('Target') -and $Target -ne 'all') {
+        Write-Host "note: -Target is ignored with -CompileDb; the database covers every program" -ForegroundColor DarkGray
+    }
+    $entries = [ordered]@{}   # keyed by path: ffm-bench's sources are also ffm's, same flags
+    foreach ($p in $programs) {
+        if (-not (Test-Path (Join-Path $root $p.Entry))) { continue }
+        foreach ($src in (Get-Sources $p)) {
+            if ($entries.Contains($src)) { continue }
+            $entries[$src] = [ordered]@{
+                directory = $root
+                file      = $src
+                arguments = @($clang) + $common + $flags + @('-c', $src)
+            }
+        }
+    }
+    $dbPath = Join-Path $root 'compile_commands.json'
+    $json = ConvertTo-Json -InputObject @($entries.Values) -Depth 3
+    [IO.File]::WriteAllText($dbPath, $json)   # UTF-8 without BOM (Set-Content would add one)
+    Write-Host "wrote $dbPath ($($entries.Count) files, $Config flags)" -ForegroundColor Green
+    return
+}
+
 $outDir = Join-Path $root "build\$Config"
 New-Item -ItemType Directory -Force $outDir | Out-Null
 
@@ -96,12 +135,7 @@ foreach ($p in $programs) {
         throw "$($p.Name): $($p.Entry) doesn't exist yet"
     }
 
-    # @( ) forces an array even with a single file; otherwise @sources would
-    # splat one string character-by-character.
-    $sources = @($entry) + @(foreach ($d in $p.Dirs) {
-        Get-ChildItem (Join-Path $root $d) -Filter *.cpp -Recurse | ForEach-Object FullName
-    })
-    $sources = @($sources | Select-Object -Unique)   # entry may also live under a listed dir
+    $sources = Get-Sources $p
 
     # GUI programs use the Windows subsystem (no console window) and wWinMain.
     # (Wrap the whole `if` in @(): an `if` expression unwraps a one-element array back into a

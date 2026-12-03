@@ -20,6 +20,7 @@ Three rules worth remembering:
 
 ```powershell
 .\build.ps1 [-Config debug|profile|release] [-Target all|ffm|ffm-bench] [-Run [--] <args>]
+.\build.ps1 -CompileDb [-Config debug|profile|release]
 ```
 
 | Parameter | Default | Meaning |
@@ -27,6 +28,7 @@ Three rules worth remembering:
 | `-Config` | `debug` | Which build to produce |
 | `-Target` | `all`   | Which program to build |
 | `-Run`    | off     | Run the program after a successful build (needs a single `-Target`); the remaining arguments are passed to it. A `--` before them is optional |
+| `-CompileDb` | off  | Don't build: write `compile_commands.json` for clangd instead (see [Editor setup](#editor-setup-clangd)). Always covers every program; `-Config` picks whose flags it records |
 
 The programs:
 
@@ -62,6 +64,34 @@ the `build` folder.
 Why both PDB *and* DWARF? Windows profilers and debuggers read **PDB**. **lldb** reads DWARF, and
 because llvm-mingw's startup code always puts a little DWARF in the exe, lldb looks *only* at DWARF
 and ignores the PDB. Emitting both keeps both kinds of tools working.
+
+### Editor setup (clangd)
+
+Editors get code completion, go-to-definition and live errors from **clangd**, which ships with
+llvm-mingw (`clangd.exe`, next to `clang++.exe`). clangd needs to know how each file is compiled,
+which it reads from `compile_commands.json` in the project root. Generate it with:
+
+```powershell
+.\build.ps1 -CompileDb
+```
+
+This writes one entry per `.cpp` file, using the same compiler and flags as the build (so they
+can't drift apart). It compiles nothing and takes about a second.
+
+- **Re-run it when you add or remove a `.cpp` file, or change flags in `build.ps1`.** Editing
+  code inside existing files doesn't need it. Headers need no entries; clangd uses the flags of a
+  `.cpp` file that includes them.
+- **It records the debug flags** unless you pass `-Config profile` or `-Config release`. The only
+  difference clangd notices is `NDEBUG` in release, which turns `assert()` off.
+- **Point your editor at llvm-mingw's `clangd.exe`**, not one from another LLVM install, so its
+  version and headers match the compiler. For VS Code, install the *clangd* extension and set
+  `clangd.path` to `C:\Development\llvm-mingw-...\bin\clangd.exe` (or leave it unset if
+  llvm-mingw's `bin` is on PATH).
+- The file holds absolute paths for your machine, so it's in `.gitignore`; each clone generates
+  its own.
+- **In VS Code, don't run Microsoft's *C/C++* extension's IntelliSense alongside clangd**: the two
+  report conflicting errors. The clangd extension offers to turn it off on first run; to do it by
+  hand, set `"C_Cpp.intelliSenseEngine": "disabled"` (or uninstall the *C/C++* extension).
 
 ---
 
@@ -287,3 +317,4 @@ reproduce it with a profile build.
 | Profiler shows almost nothing | The run was too short | Use `--repeat` so the run lasts several seconds |
 | `wpr` says access denied | WPR needs admin | Use an elevated terminal, or use Very Sleepy instead |
 | Timing numbers jump around a lot | Cold cache, other programs, or a debug build | Use release, `--repeat 10`, look at the median |
+| Editor shows `'windows.h' file not found` or errors on `"core/…"` includes | No or stale `compile_commands.json`, or clangd isn't llvm-mingw's | Run `.\build.ps1 -CompileDb`, restart clangd, check the editor uses llvm-mingw's `clangd.exe` |
