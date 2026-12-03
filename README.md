@@ -152,6 +152,7 @@ fast-file-manager/
 │   ├── main.cpp             ffm.exe entry point
 │   ├── app/                 wiring: owns the state, threads and message loop
 │   │   ├── app.*            coordinator: window events → navigator / places → loader, sync_screen
+│   │   ├── launcher.*       opens files on short-lived threads, one per file (decision 0007)
 │   │   ├── loader.*         dedicated folder-loading thread (decision 0002)
 │   │   ├── pins_file.*      read/write %APPDATA%\ffm\pinned.txt (parsing is in model/sidebar)
 │   │   └── ffm.rc, ffm.manifest   per-monitor DPI, long paths, themed controls
@@ -164,11 +165,13 @@ fast-file-manager/
 │   ├── model/
 │   │   ├── folder_model.*   what's shown: entries, selection, state, back/forward history, sort
 │   │   ├── navigator.*      navigation rules: load requests, stale results, history (decision 0009)
+│   │   ├── opening.*        what Open does with the selection: navigate, or which files (decision 0007)
 │   │   ├── places.*         pins + WSL distros → sidebar; what a sidebar item opens (decision 0009)
 │   │   ├── selection.*      selected rows and focus: clicks, keys, type-to-find, restore by name
 │   │   └── sidebar.*        sidebar data: pinned folders (+ pinned.txt text), WSL entries, current item
 │   ├── platform/
 │   │   ├── known_folders.*  Desktop, Downloads, ... and %APPDATA% via Windows known folders
+│   │   ├── shell_open.*     open a file in its default app, or with Windows' Open with dialog
 │   │   └── wsl.*            WSL distros from the registry; home folder from /etc/passwd
 │   └── ui/                  custom Direct2D controls (decisions 0004, 0005)
 │       ├── button.*         icon button: hover / pressed / disabled / checked

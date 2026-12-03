@@ -1,6 +1,7 @@
 #include "app/app.h"
 
 #include <commctrl.h>
+#include <objbase.h>
 #include <shellapi.h>
 #include <stdio.h>
 
@@ -8,11 +9,13 @@
 #include <string>
 #include <utility>
 
+#include "app/launcher.h"
 #include "app/loader.h"
 #include "app/pins_file.h"
 #include "core/format.h"
 #include "fs/path.h"
 #include "model/navigator.h"
+#include "model/opening.h"
 #include "model/places.h"
 #include "platform/wsl.h"
 #include "ui/main_window.h"
@@ -26,7 +29,10 @@
 namespace {
 
 constexpr UINT_PTR kLoadingTimer = 1;
-constexpr UINT kLoadingDelayMs = 200;   // only show "Loading…" for navigations slower than this
+constexpr UINT kLoadingDelayMs = 200;   // only show "Loading2026" for navigations slower than this
+
+// Context-menu commands (decision 0007: menus are command lists).
+enum Command { kCmdOpen = 1, kCmdOpenWith, kCmdUnpin };
 
 struct App final : MainWindowListener {
     HWND main = nullptr;
@@ -45,6 +51,9 @@ struct App final : MainWindowListener {
     std::wstring folder_status() const;
     void selection_changed(bool reveal_focus);
     void sync_screen(bool update_address);
+    void open_file(const std::wstring& path);
+    void open_selection();
+    void unpin_item(size_t item);
 
     // MainWindowListener
     void on_navigate_typed(const std::wstring& text) override;
@@ -54,8 +63,9 @@ struct App final : MainWindowListener {
     void on_refresh() override;
     void on_toggle_pin() override;
     void on_sidebar_activate(size_t item) override;
-    void on_sidebar_unpin(size_t item) override;
+    void on_sidebar_context(size_t item, POINT screen) override;
     void on_activate_row(size_t index) override;
+    void on_list_context(int row, POINT screen) override;
     void on_list_click(int row, bool ctrl, bool shift) override;
     void on_select_all() override;
     void on_list_move(size_t row, bool ctrl, bool shift) override;
@@ -66,7 +76,7 @@ struct App final : MainWindowListener {
     void on_closing() override;
 };
 
-// Sends a request from the navigator to the loader thread; "Loading…" appears if it's slow.
+// Sends a request from the navigator to the loader thread; "Loading2026" appears if it's slow.
 void App::load(const LoadRequest& request) {
     loader_request(loader, request);
     SetTimer(main, kLoadingTimer, kLoadingDelayMs, nullptr);
@@ -204,15 +214,23 @@ void App::on_sidebar_activate(size_t item) {
         return;
     }
     // The first visit to a distro's home: the loader finds it in /etc/passwd, which boots the
-    // distro if it isn't running; the "Loading…" indicator covers that wait (decision 0006).
+    // distro if it isn't running; the "Loading2026" indicator covers that wait (decision 0006).
     LoadRequest request;
     navigator_go_wsl_home(nav, target.path, target.distro, target.uid, request);
     load(request);
-    status = L"Finding the home folder of " + target.distro + L"…";
+    status = L"Finding the home folder of " + target.distro + L"2026";
     sync_screen(false);
 }
 
-void App::on_sidebar_unpin(size_t item) {
+void App::on_sidebar_context(size_t item, POINT screen) {
+    if (item >= places.sidebar.items.size() || places.sidebar.items[item].kind != SidebarItemKind::Pinned) return;
+    MenuCommand unpin;
+    unpin.id = kCmdUnpin;
+    unpin.label = L"Unpin";
+    if (main_window_show_menu(main, screen, { unpin }) == kCmdUnpin) unpin_item(item);
+}
+
+void App::unpin_item(size_t item) {
     std::wstring unpinned;
     if (!places_unpin_item(places, item, unpinned)) return;
     status = L"Unpinned " + unpinned;
@@ -223,12 +241,69 @@ void App::on_sidebar_unpin(size_t item) {
 void App::on_activate_row(size_t index) {
     const FileEntry* e = navigator_entry(nav, index);
     if (!e) return;
-    if (entry_is_dir(*e)) {
-        navigate(path_join(nav.model.path, e->name), NavKind::New);
+    // Enter and double-click act on this one item, whatever else is selected (decision 0007).
+    const std::wstring path = path_join(nav.model.path, e->name);
+    if (entry_is_dir(*e)) navigate(path, NavKind::New);
+    else open_file(path);
+}
+
+// Launches on its own thread; only a failure comes back (WM_APP_LAUNCH_FAILED).
+void App::open_file(const std::wstring& path) {
+    if (launcher_open(main, path)) return;
+    status = L"Can't open “" + path + L"”: couldn't start a thread.";
+    sync_screen(false);
+}
+
+// Right-click -> Open (decision 0007, rule 2).
+void App::open_selection() {
+    const OpenPlan plan = plan_open_selection(nav.model);
+    if (plan.kind == OpenPlan::Navigate) {
+        navigate(plan.folder, NavKind::New);
         return;
     }
-    status = L"Opening files comes in a later milestone.";
-    sync_screen(false);
+    if (plan.kind != OpenPlan::OpenFiles) return;
+    if (plan.needs_confirm &&
+        !main_window_confirm(main, L"Open " + format_count(plan.files.size()) + L" files, each in its own app?"))
+        return;
+    for (const std::wstring& f : plan.files) open_file(f);
+    if (plan.skipped_folders) {
+        status = L"Opening " + format_count(plan.files.size()) + (plan.files.size() == 1 ? L" file" : L" files") +
+                 L"; skipped " + format_count(plan.skipped_folders) +
+                 (plan.skipped_folders == 1 ? L" folder" : L" folders") + L" (open a folder on its own).";
+        sync_screen(false);
+    }
+}
+
+void App::on_list_context(int row, POINT screen) {
+    if (nav.model.state != FolderState::Loaded) return;
+    selection_context_click(nav.model.selection, row);
+    selection_changed(false);   // drawn before the menu appears
+    if (row < 0) return;        // no menu for empty space yet
+
+    const OpenPlan plan = plan_open_selection(nav.model);
+    std::vector<MenuCommand> menu;
+    MenuCommand open;
+    open.id = kCmdOpen;
+    open.label = L"Open";
+    open.enabled = plan.kind != OpenPlan::Nothing;   // e.g. only folders in a multi-item selection
+    menu.push_back(open);
+    if (selection_is_single_file(nav.model)) {
+        MenuCommand with;
+        with.id = kCmdOpenWith;
+        with.label = L"Open with…";
+        menu.push_back(with);
+    }
+    switch (main_window_show_menu(main, screen, menu)) {
+    case kCmdOpen:
+        open_selection();
+        break;
+    case kCmdOpenWith:
+        if (plan.files.size() == 1 && !launcher_open_with(main, plan.files[0])) {
+            status = L"Can't show the Open with dialog: couldn't start a thread.";
+            sync_screen(false);
+        }
+        break;
+    }
 }
 
 void App::on_list_click(int row, bool ctrl, bool shift) {
@@ -266,8 +341,17 @@ void App::on_list_type(wchar_t ch, uint32_t time_ms) {
     selection_changed(true);
 }
 
-void App::on_app_message(UINT msg, WPARAM, LPARAM lp) {
-    if (msg == WM_APP_LOAD_RESULT) apply((FolderLoad*)lp);
+void App::on_app_message(UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_APP_LOAD_RESULT) {
+        apply((FolderLoad*)lp);
+    } else if (msg == WM_APP_LAUNCH_FAILED) {
+        std::unique_ptr<std::wstring> path((std::wstring*)lp);   // we own it
+        const DWORD err = (DWORD)wp;
+        status = L"Can't open “" + *path + L"”: " + format_win32_error(err) + L" (" +
+                 std::to_wstring(err) + L")";
+        MessageBeep(MB_ICONWARNING);
+        sync_screen(false);
+    }
 }
 
 void App::on_timer(UINT_PTR id) {
@@ -299,9 +383,7 @@ std::wstring start_folder() {
     return folder;
 }
 
-}  // namespace
-
-int app_run(HINSTANCE inst, int show) {
+int run(HINSTANCE inst, int show) {
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&icc);   // themed (v6) buttons and edit box, via the manifest
 
@@ -326,4 +408,15 @@ int app_run(HINSTANCE inst, int show) {
         }
     }
     return (int)msg.wParam;
+}
+
+}  // namespace
+
+int app_run(HINSTANCE inst, int show) {
+    // COM, single-threaded, on the UI thread: shell dialogs and (later) shell context menus need
+    // it (decision 0007). Each launcher thread initializes its own.
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    const int code = run(inst, show);
+    if (SUCCEEDED(co)) CoUninitialize();
+    return code;
 }

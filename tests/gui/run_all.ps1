@@ -13,7 +13,7 @@ if (-not $Exe) { $Exe = Join-Path $PSScriptRoot '..\..\build\debug\ffm.exe' }
 $Exe = (Resolve-Path $Exe).Path
 $extra = @(if ($SkipWsl) { '-SkipWsl' })
 $failed = @()
-foreach ($t in 'navigation', 'controls', 'sidebar', 'selection', 'keyboard') {
+foreach ($t in 'navigation', 'controls', 'sidebar', 'selection', 'keyboard', 'opening') {
     # A separate PowerShell per script: each one ends with `exit`, and gets a clean environment.
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "$t.ps1") -Exe $Exe @extra
     if ($LASTEXITCODE -ne 0) { $failed += $t }

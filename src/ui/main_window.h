@@ -8,9 +8,11 @@
 #include <windows.h>
 
 #include <string>
+#include <vector>
 
 #include "model/folder_model.h"
 #include "model/sidebar.h"
+#include "ui/popup_menu.h"
 
 // Implemented by the app. All calls arrive on the UI thread.
 struct MainWindowListener {
@@ -21,8 +23,9 @@ struct MainWindowListener {
     virtual void on_refresh() = 0;
     virtual void on_toggle_pin() = 0;                               // ☆/★ button
     virtual void on_sidebar_activate(size_t item) = 0;              // sidebar item clicked
-    virtual void on_sidebar_unpin(size_t item) = 0;                 // "Unpin" chosen on a pinned item
-    virtual void on_activate_row(size_t index) = 0;                 // row double-clicked
+    virtual void on_sidebar_context(size_t item, POINT screen) = 0; // item right-clicked / menu key
+    virtual void on_activate_row(size_t index) = 0;                 // row double-clicked, or Enter
+    virtual void on_list_context(int row, POINT screen) = 0;        // row right-clicked / menu key (-1: empty space)
     virtual void on_list_click(int row, bool ctrl, bool shift) = 0; // row clicked (-1: empty space)
     virtual void on_select_all() = 0;                               // Ctrl+A in the list
     virtual void on_list_move(size_t row, bool ctrl, bool shift) = 0; // arrows, PgUp/PgDn, Home/End
@@ -44,6 +47,12 @@ HWND main_window_create(HINSTANCE inst, MainWindowListener* listener, const Fold
 bool main_window_pretranslate(HWND main, MSG* msg);
 
 void main_window_model_changed(HWND main, bool new_folder);
+
+// Shows a popup menu at `screen` and waits: the id chosen, or 0 if dismissed (ui/popup_menu).
+int main_window_show_menu(HWND main, POINT screen, const std::vector<MenuCommand>& commands);
+
+// Asks an OK / Cancel question (a Windows message box). True for OK.
+bool main_window_confirm(HWND main, const std::wstring& question);
 // Only the selection or focus changed. `reveal_focus`: scroll the focused row into view.
 void main_window_selection_changed(HWND main, bool reveal_focus);
 void main_window_sidebar_changed(HWND main);

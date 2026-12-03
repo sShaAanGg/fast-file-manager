@@ -272,15 +272,12 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         mw->listener->on_sidebar_activate((size_t)wp);
         if (!lp) SetFocus(mw->list);   // a click moves on to the list; the keyboard stays, as in Explorer
         return 0;
-    case WM_SIDEBAR_CONTEXT: {
-        const size_t i = (size_t)wp;
-        if (mw->sidebar_model && i < mw->sidebar_model->items.size() &&
-            mw->sidebar_model->items[i].kind == SidebarItemKind::Pinned) {
-            POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
-            if (popup_menu_show(hwnd, pt, { L"Unpin" }) == 0) mw->listener->on_sidebar_unpin(i);
-        }
+    case WM_SIDEBAR_CONTEXT:
+        mw->listener->on_sidebar_context((size_t)wp, POINT{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) });
         return 0;
-    }
+    case WM_FILELIST_CONTEXT:
+        mw->listener->on_list_context((int)(INT_PTR)wp, POINT{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) });
+        return 0;
     case WM_FILELIST_ACTIVATE:
         mw->listener->on_activate_row((size_t)wp);
         return 0;
@@ -411,6 +408,14 @@ bool main_window_pretranslate(HWND main, MSG* msg) {
 
 void main_window_sidebar_changed(HWND main) {
     if (MainWindow* mw = from_hwnd(main)) sidebar_model_changed(mw->sidebar);
+}
+
+int main_window_show_menu(HWND main, POINT screen, const std::vector<MenuCommand>& commands) {
+    return popup_menu_show(main, screen, commands);
+}
+
+bool main_window_confirm(HWND main, const std::wstring& question) {
+    return MessageBoxW(main, question.c_str(), L"ffm", MB_OKCANCEL | MB_ICONQUESTION) == IDOK;
 }
 
 void main_window_selection_changed(HWND main, bool reveal_focus) {

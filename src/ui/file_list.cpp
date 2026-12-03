@@ -302,6 +302,28 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_KILLFOCUS:
         InvalidateRect(hwnd, nullptr, FALSE);   // the focus rectangle comes and goes
         return 0;
+    case WM_RBUTTONDOWN:
+        SetFocus(hwnd);
+        fl->focus_visible = false;
+        return 0;
+    case WM_CONTEXTMENU: {   // after a right-click (DefWindowProc sends it), or the menu key: lParam -1
+        POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        int row;
+        if (lp == -1) {
+            row = fl->model && rows_visible(fl) ? fl->model->selection.focus : -1;
+            if (row < 0) return 0;
+            reveal_row(fl, row, false);
+            pt.x = surface_px(fl->surface, 40.0f);
+            pt.y = surface_px(fl->surface, kHeaderH + (row + 1) * kRowH - (float)fl->scroll.pos);
+            ClientToScreen(hwnd, &pt);
+        } else {
+            POINT client = pt;
+            ScreenToClient(hwnd, &client);
+            row = hit_test(fl, client.x, client.y);
+        }
+        SendMessageW(GetParent(hwnd), WM_FILELIST_CONTEXT, (WPARAM)(INT_PTR)row, MAKELPARAM(pt.x, pt.y));
+        return 0;
+    }
     case WM_LBUTTONDBLCLK: {
         int row = hit_test(fl, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
         if (row >= 0) SendMessageW(GetParent(hwnd), WM_FILELIST_ACTIVATE, (WPARAM)row, 0);

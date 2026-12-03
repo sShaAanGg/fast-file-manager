@@ -16,30 +16,36 @@ flowchart TB
     APP["<b>app/</b><br/>App: coordinates, sync_screen<br/>message loop, pinned.txt"]
     UI["<b>ui/</b><br/>main_window, file_list, sidebar<br/>button, scrollbar, popup_menu, theme"]
     LOADER["<b>app/loader</b><br/>one request slot, latest wins"]
-    MODEL["<b>model/</b><br/>navigator, places<br/>FolderModel, History, sidebar"]
-    PLATFORM["<b>platform/</b><br/>WSL distros, known folders"]
+    LAUNCHER["<b>app/launcher</b><br/>one short-lived thread per file opened"]
+    MODEL["<b>model/</b><br/>navigator, places, selection, opening<br/>FolderModel, History, sidebar"]
+    PLATFORM["<b>platform/</b><br/>WSL distros, known folders, shell_open"]
     FS["<b>fs/</b><br/>directory listing, paths"]
     CORE["<b>core/</b><br/>timer, format"]
 
     APP <-->|"calls / listener callbacks"| UI
     APP <-->|"request / PostMessage"| LOADER
+    APP <-->|"path / PostMessage on failure"| LAUNCHER
     UI -->|"reads"| MODEL
     LOADER --> PLATFORM
     LOADER --> FS
+    LAUNCHER --> PLATFORM
     MODEL --> FS
     PLATFORM --> CORE
     FS --> CORE
 
     classDef uiThread fill:#dbeafe,stroke:#2563eb,color:#111
     classDef loaderThread fill:#fde68a,stroke:#b45309,color:#111
+    classDef launcherThread fill:#dcfce7,stroke:#16a34a,color:#111
     classDef shared fill:#f3f4f6,stroke:#6b7280,color:#111
     class APP,UI uiThread
     class LOADER loaderThread
+    class LAUNCHER launcherThread
     class MODEL,PLATFORM,FS,CORE shared
 ```
 
-Blue runs on the **UI thread**, amber on the **loader thread**, and grey is plain code called from
-either. For readability the diagram shows only the main dependencies: `app/` also uses `model/` and
+Blue runs on the **UI thread**, amber on the **loader thread**, green on **launcher threads**
+([0007](decisions/0007-opening-files-and-folders.md)), and grey is plain code called
+from any of them. For readability the diagram shows only the main dependencies: `app/` also uses `model/` and
 `platform/` directly, the loader uses `model/`'s request/result types and `sort_entries`, `ui/` uses `core/` for formatting,
 and `tools/bench_list` (`ffm-bench.exe`) uses `fs/` and `core/`. The table lists every allowed
 dependency.
@@ -48,10 +54,10 @@ dependency.
 |---|---|---|
 | `core/` | nothing | timer, text formatting |
 | `fs/` | core | directory listing, path helpers (no window code) |
-| `model/` | core, fs | what is shown and the rules for changing it: navigation (`navigator`), pins and WSL distros (`places`), entries, history, sidebar items (no window code; unit-tested) |
-| `platform/` | core | Windows integration: WSL distros, known folders |
+| `model/` | core, fs | what is shown and the rules for changing it: navigation (`navigator`), pins and WSL distros (`places`), selection and focus (`selection`), what *Open* does (`opening`), entries, history, sidebar items (no window code; unit-tested) |
+| `platform/` | core | Windows integration: WSL distros, known folders, opening files with apps (`shell_open`) |
 | `ui/` | core, model (read-only) | custom Direct2D controls, theme; draws and handles input |
-| `app/` | everything | owns the state, the loader thread and the message loop; coordinates `navigator` and `places` and keeps the window in sync ([0009](decisions/0009-split-app-into-model-modules.md)) |
+| `app/` | everything | owns the state, the loader and launcher threads, COM on the UI thread, and the message loop; coordinates `navigator` and `places` and keeps the window in sync ([0009](decisions/0009-split-app-into-model-modules.md)) |
 
 ## Opening a folder
 
@@ -109,8 +115,11 @@ the distro, and the app tells `places` to remember the resolved path for the ses
 
 | Flow | Path through the code |
 |---|---|
-| Startup | `app_run`: load pins, read distros from the registry (no distro is booted), create the main window, start the loader, navigate to the start folder |
+| Startup | `app_run`: COM (single-threaded) for the UI thread, load pins, read distros from the registry (no distro is booted), create the main window, start the loader, navigate to the start folder |
 | Pin / unpin | ☆ button or right-click → *Unpin* (`popup_menu_show` runs its own modal loop) → `places_toggle_pin` / `places_unpin_item` (sidebar rebuilt) → `pins_save` (temp file, then replace) → `sync_screen` |
+| Select | click, Ctrl/Shift+click, keys, typed letters → `ui/file_list` sends a message, never changes the selection → `App` calls `selection_*` → `main_window_selection_changed` repaints and scrolls the focus into view. Up/Back/F5 restore the selection inside `navigator_apply` |
+| Open a file | Enter / double-click → `on_activate_row`: a folder navigates; a file → `launcher_open` starts a thread → `shell_open` (`ShellExecuteEx`). Windows reports most failures itself and returns "cancelled"; any other failure comes back as `WM_APP_LAUNCH_FAILED` → status line |
+| Right-click → Open | `selection_context_click` (keep the selection if the row is in it) → `plan_open_selection` → our popup menu from a command list → navigate, or one `launcher_open` per file (asks first above 15; folders skipped) |
 | Painting | every custom control draws through `D2DSurface` in device-independent pixels with colors from `theme()`; a lost GPU device is recreated on the next paint |
 | Scrolling | the list or sidebar owns the scroll position (a `ScrollView`, `ui/scroll_view`); its `scrollbar` child only displays it and requests changes (`WM_SCROLLBAR_SCROLL`) |
 | Theme change | Windows broadcasts `WM_SETTINGCHANGE "ImmersiveColorSet"` → `theme_reload` → title bar and every control repaint |

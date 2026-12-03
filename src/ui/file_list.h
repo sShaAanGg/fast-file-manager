@@ -13,6 +13,9 @@
 //                           lParam = MK_CONTROL / MK_SHIFT flags
 //   WM_FILELIST_SPACE       wParam = 1 if Ctrl is held
 //   WM_FILELIST_TYPE        wParam = character typed (type-to-find); lParam = message time, ms
+//   WM_FILELIST_CONTEXT     wParam = row right-clicked, or (WPARAM)-1 for empty space;
+//                           lParam = screen point (MAKELPARAM) for the menu.
+//                           The menu key / Shift+F10 sends it for the focused row.
 // Enter sends WM_FILELIST_ACTIVATE for the focused row.
 
 #include <windows.h>
@@ -25,6 +28,7 @@ constexpr UINT WM_FILELIST_SELECT_ALL = WM_USER + 102;
 constexpr UINT WM_FILELIST_MOVE       = WM_USER + 103;
 constexpr UINT WM_FILELIST_SPACE      = WM_USER + 104;
 constexpr UINT WM_FILELIST_TYPE       = WM_USER + 105;
+constexpr UINT WM_FILELIST_CONTEXT    = WM_USER + 106;
 
 HWND file_list_create(HWND parent, HINSTANCE inst, int control_id);
 
