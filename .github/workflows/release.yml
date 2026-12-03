@@ -1,5 +1,5 @@
-# Builds ffm.exe and ffm-bench.exe (release config) and publishes them as a GitHub release
-# whenever a version tag is pushed:
+# Builds the release config, runs the unit tests, and publishes ffm.exe and ffm-bench.exe as a
+# GitHub release whenever a version tag is pushed:
 #
 #   git tag v0.1.0
 #   git push origin v0.1.0
@@ -53,6 +53,13 @@ jobs:
         run: |
           clang++ --version
           .\build.ps1 -Config release
+
+      - name: Unit tests
+        run: |
+          # Decision 0008: no release if a unit test fails. (GUI tests need a desktop; they run
+          # on a developer machine before committing.)
+          .\build\release\ffm-tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "unit tests failed ($LASTEXITCODE)" }
 
       - name: Smoke test
         run: |
