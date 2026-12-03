@@ -1,6 +1,6 @@
 # 0010. Let users register apps for *Open with ▸*, on a settings page inside the main window
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
 - **Decided by:** project architect
 
