@@ -58,6 +58,7 @@ $WM_RBUTTONUP = 0x0205; $WM_MOUSEWHEEL = 0x020A; $WM_VSCROLL = 0x0115; $WM_APPCO
 
 function Initialize-GuiTest([string]$Name) {
     if (-not $script:Exe) { $script:Exe = Join-Path $PSScriptRoot '..\..\build\debug\ffm.exe' }
+    if (-not (Test-Path $script:Exe)) { Write-Host "FAIL  $Name`: $script:Exe doesn't exist (build it first)" -ForegroundColor Red; exit 1 }
     $script:Exe = (Resolve-Path $script:Exe).Path
     if (-not $script:Out) { $script:Out = Join-Path $env:TEMP "ffm-gui-tests\$Name" }
     New-Item -ItemType Directory -Force $script:Out | Out-Null

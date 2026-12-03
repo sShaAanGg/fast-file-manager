@@ -40,5 +40,8 @@ Post $script:Scroll $WM_LBUTTONDOWN 1 (MakeLParam 6 ($rc.B - 4)); Start-Sleep -M
 Post $script:Scroll $WM_LBUTTONUP 0 (MakeLParam 6 ($rc.B - 4)); Start-Sleep -Milliseconds 300
 Save-Shot '4-track-held-to-bottom'
 Note 'scrollbar: 3-thumb-dragged-to-middle.png shows the list part-way down; 4-track-held-to-bottom.png further down'
+# Not covered: hover highlights. A posted WM_MOUSEMOVE is undone at once by the WM_MOUSELEAVE
+# that TrackMouseEvent sends when the real cursor is elsewhere, and moving the real cursor
+# doesn't reach a window Windows won't bring to the foreground. Check hover by hand.
 
 Complete-GuiTest
