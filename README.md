@@ -38,7 +38,7 @@ From the project root, in PowerShell:
 ```
 
 There are two programs (`ffm.exe`, the file manager; `ffm-bench.exe`, the listing benchmark) and
-three builds (`debug`, `profile`, `release`). **[docs/BUILDS.md](docs/BUILDS.md)** explains
+three builds (`debug`, `profile`, `release`). **[BUILDS.md](BUILDS.md)** explains
 when to use each one, how to read AddressSanitizer reports, how to debug with lldb, how to profile,
 and how to fix build problems.
 
@@ -91,7 +91,7 @@ Windows light/dark setting and switches live when you change it.
 | `--no-large-fetch` | Don't pass `FIND_FIRST_EX_LARGE_FETCH` |
 
 Sample results (release build, warm cache, median of 10 runs; see
-[docs/BUILDS.md](docs/BUILDS.md#benchmarking) for how to benchmark):
+[BUILDS.md](BUILDS.md#benchmarking) for how to benchmark):
 
 | Folder | Entries | Basic + LARGE_FETCH | Standard, no LARGE_FETCH |
 |--------|---------|---------------------|--------------------------|
@@ -135,36 +135,51 @@ The release contains `ffm-<tag>-windows-x64.zip` (`ffm.exe`, `ffm-bench.exe`, RE
 | `clang++ not found` | Add llvm-mingw's `bin` to PATH and open a new terminal (see Prerequisites) |
 
 Problems with the built program (missing DLLs, debugger, profiler) are covered in
-[docs/BUILDS.md](docs/BUILDS.md#troubleshooting).
+[BUILDS.md](BUILDS.md#troubleshooting).
 
 ## Project layout
 
 ```
-build.ps1                 build script (debug / profile / release; ffm / ffm-bench)
-src/main.cpp              ffm.exe entry point
-src/core/timer.h          QueryPerformanceCounter timer
-src/core/format.*         number / size / date / error-message formatting
-src/fs/dir_list.*         directory enumeration (FindFirstFileExW), long-path + UNC/WSL handling
-src/fs/path.*             path normalize / join / parent (drive, UNC and WSL roots)
-src/model/folder_model.*  what's shown: entries, state, back/forward history, Explorer-style sort
-src/model/sidebar.*       sidebar data: pinned folders, WSL entries, current item
-src/platform/known_folders.*  Desktop/Downloads/... and %APPDATA% via Windows known folders
-src/platform/wsl.*        WSL distros from the registry; home folder from /etc/passwd
-src/app/pins_file.*       load/save %APPDATA%\ffm\pinned.txt
-src/ui/sidebar.*          the sidebar control
-src/ui/popup_menu.*       context menu (dark-aware)
-src/ui/d2d.*              shared Direct2D/DirectWrite setup and D2DSurface helper for all custom controls
-src/ui/button.*           icon button (Windows icon font), with hover/pressed/disabled/checked states
-src/ui/scrollbar.*        slim scrollbar that widens on hover
-src/ui/theme.*            light / dark / high-contrast palettes, following Windows
-src/ui/file_list.*        the custom Direct2D/DirectWrite file list
-src/ui/main_window.*      main window: buttons, address bar, status line, keyboard shortcuts
-src/app/loader.*          dedicated loader thread (decision 0002)
-src/app/app.*             wiring: navigation, results, message loop
-src/app/ffm.rc, .manifest per-monitor DPI, long paths, themed controls
-tools/bench_list.cpp      ffm-bench.exe entry point
-docs/BUILDS.md         using the builds: debugging, profiling, benchmarking
-docs/decisions/        architecture decision records
+fast-file-manager/
+├── .github/workflows/
+│   └── release.yml          build and publish a GitHub release on a version tag
+├── docs/
+│   ├── ARCHITECTURE.md      modules, threads, and how a folder is loaded (diagrams)
+│   └── decisions/           architecture decision records (0001, 0002, ...)
+├── src/
+│   ├── main.cpp             ffm.exe entry point
+│   ├── app/                 wiring: owns the state, threads and message loop
+│   │   ├── app.*            navigation, loader results, sidebar actions, message loop
+│   │   ├── loader.*         dedicated folder-loading thread (decision 0002)
+│   │   ├── pins_file.*      load/save %APPDATA%\ffm\pinned.txt
+│   │   └── ffm.rc, ffm.manifest   per-monitor DPI, long paths, themed controls
+│   ├── core/
+│   │   ├── format.*         number / size / date / error-message formatting
+│   │   └── timer.h          QueryPerformanceCounter timer
+│   ├── fs/
+│   │   ├── dir_list.*       directory listing (FindFirstFileExW), long paths, UNC/WSL
+│   │   └── path.*           normalize / join / parent / compare (drive, UNC and WSL roots)
+│   ├── model/
+│   │   ├── folder_model.*   what's shown: entries, state, back/forward history, sort
+│   │   └── sidebar.*        sidebar data: pinned folders, WSL entries, current item
+│   ├── platform/
+│   │   ├── known_folders.*  Desktop, Downloads, ... and %APPDATA% via Windows known folders
+│   │   └── wsl.*            WSL distros from the registry; home folder from /etc/passwd
+│   └── ui/                  custom Direct2D controls (decisions 0004, 0005)
+│       ├── button.*         icon button: hover / pressed / disabled / checked
+│       ├── d2d.*            shared Direct2D/DirectWrite setup, D2DSurface helper
+│       ├── file_list.*      the file list
+│       ├── main_window.*    main window: toolbar, address bar, status line, shortcuts
+│       ├── popup_menu.*     context menu (dark-aware)
+│       ├── scrollbar.*      slim scrollbar that widens on hover
+│       ├── sidebar.*        pinned folders and WSL distros
+│       └── theme.*          light / dark / high-contrast palettes, following Windows
+├── tools/
+│   └── bench_list.cpp       ffm-bench.exe entry point
+├── BUILDS.md                using the builds: debugging, profiling, benchmarking
+├── build.ps1                build script (debug / profile / release; ffm / ffm-bench)
+├── LICENSE
+└── README.md
 ```
 
 The code is organized in layers (`core → fs → model → ui/platform → app`); see
