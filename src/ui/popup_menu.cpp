@@ -5,6 +5,7 @@
 
 #include <algorithm>
 
+#include "ui/control.h"
 #include "ui/d2d.h"
 #include "ui/theme.h"
 
@@ -116,19 +117,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 int popup_menu_show(HWND owner, POINT screen_pt, const std::vector<std::wstring>& items) {
     if (items.empty() || !d2d_init()) return -1;
     HINSTANCE inst = (HINSTANCE)GetWindowLongPtrW(owner, GWLP_HINSTANCE);
-    static bool registered = false;
-    if (!registered) {
-        g_text = d2d_text_format(kFontDip, DWRITE_TEXT_ALIGNMENT_LEADING, true);
-        WNDCLASSEXW wc = {};
-        wc.cbSize = sizeof(wc);
-        wc.style = CS_DROPSHADOW;
-        wc.lpfnWndProc = wnd_proc;
-        wc.hInstance = inst;
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.lpszClassName = kClassName;
-        if (!RegisterClassExW(&wc)) return -1;
-        registered = true;
-    }
+    if (!g_text && !(g_text = d2d_text_format(kFontDip, DWRITE_TEXT_ALIGNMENT_LEADING, true))) return -1;
+    if (!control_register_class(inst, kClassName, wnd_proc, CS_DROPSHADOW)) return -1;
 
     // Size: the widest item, measured with DirectWrite.
     float width = kMinWidth;

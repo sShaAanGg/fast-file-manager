@@ -6,7 +6,9 @@
 #include <string>
 
 #include "core/format.h"
+#include "ui/control.h"
 #include "ui/d2d.h"
+#include "ui/scroll_view.h"
 #include "ui/scrollbar.h"
 #include "ui/theme.h"
 
@@ -35,14 +37,12 @@ struct Shared {
 
 struct FileList {
     D2DSurface surface;
-    HWND scrollbar = nullptr;   // our own scrollbar (decision 0004), a child of the list
+    ScrollView scroll;          // the rows scroll under the fixed header; our own scrollbar (0004)
     const FolderModel* model = nullptr;
-    int scroll = 0;             // DIPs from the top of the rows
-    int hover = -1;             // row under the mouse, or -1
-    bool tracking_leave = false;
+    HoverItem hover;            // row under the mouse
 };
 
-FileList* from_hwnd(HWND hwnd) { return (FileList*)GetWindowLongPtrW(hwnd, GWLP_USERDATA); }
+FileList* from_hwnd(HWND hwnd) { return control_state<FileList>(hwnd); }
 
 bool init_shared() {
     if (g.text) return true;
@@ -67,21 +67,17 @@ int row_count(const FileList* fl) { return rows_visible(fl) ? (int)fl->model->en
 
 int content_height(const FileList* fl) { return row_count(fl) * (int)kRowH; }
 
-int max_scroll(const FileList* fl) { return std::max(0, content_height(fl) - view_height(fl)); }
-
-bool scrollbar_needed(const FileList* fl) { return content_height(fl) > view_height(fl); }
-
 // Width available to the columns: the scrollbar's strip is reserved only while it's shown.
 float content_width(const FileList* fl) {
     float w = surface_size_dip(fl->surface).width;
-    return scrollbar_needed(fl) ? w - kScrollbarWidthDip : w;
+    return scroll_view_needed(fl->scroll) ? w - kScrollbarWidthDip : w;
 }
 
 // Row under a client-area point (pixels), or -1.
 int hit_test(const FileList* fl, int x_px, int y_px) {
     float x = surface_dip(fl->surface, x_px), y = surface_dip(fl->surface, y_px);
     if (y < kHeaderH || x >= content_width(fl)) return -1;
-    int row = (int)((y - kHeaderH + fl->scroll) / kRowH);
+    int row = (int)((y - kHeaderH + fl->scroll.pos) / kRowH);
     return (row >= 0 && row < row_count(fl)) ? row : -1;
 }
 
@@ -103,25 +99,9 @@ Columns columns(float width) {
 
 // --- Scrolling -------------------------------------------------------------------
 
-// Clamps the scroll position, places the scrollbar along the right edge below the header,
-// and tells it the current range.
-void update_scrollbar(FileList* fl) {
-    fl->scroll = std::clamp(fl->scroll, 0, max_scroll(fl));
-    RECT rc;
-    GetClientRect(fl->surface.hwnd, &rc);
-    const int w = surface_px(fl->surface, kScrollbarWidthDip);
-    const int top = surface_px(fl->surface, kHeaderH);
-    SetWindowPos(fl->scrollbar, nullptr, rc.right - w, top, w, std::max(0, (int)rc.bottom - top),
-                 SWP_NOZORDER | SWP_NOACTIVATE);
-    scrollbar_set(fl->scrollbar, content_height(fl), view_height(fl), fl->scroll);
-}
-
-void scroll_to(FileList* fl, int y) {
-    y = std::clamp(y, 0, max_scroll(fl));
-    if (y == fl->scroll) return;
-    fl->scroll = y;
-    scrollbar_set(fl->scrollbar, content_height(fl), view_height(fl), fl->scroll);
-    InvalidateRect(fl->surface.hwnd, nullptr, FALSE);
+// The rows, the model or the window size changed: re-measure and keep the scrollbar in step.
+void layout(FileList* fl) {
+    scroll_view_layout(fl->scroll, fl->surface, content_height(fl), view_height(fl), kHeaderH);
 }
 
 // --- Drawing ---------------------------------------------------------------------
@@ -171,13 +151,13 @@ void paint(FileList* fl) {
         draw_message(s, L"This folder is empty.", width);
     } else if (rows_visible(fl)) {
         const int n = (int)m->entries.size();
-        int first = fl->scroll / (int)kRowH;
-        float y = kHeaderH + first * kRowH - (float)fl->scroll;
+        int first = fl->scroll.pos / (int)kRowH;
+        float y = kHeaderH + first * kRowH - (float)fl->scroll.pos;
         for (int i = first; i < n && y < size.height; i++, y += kRowH) {
             const FileEntry& e = m->entries[i];
             const bool dir = entry_is_dir(e);
             const bool hidden = (e.attrs & FILE_ATTRIBUTE_HIDDEN) != 0;
-            const bool hovered = i == fl->hover;
+            const bool hovered = i == fl->hover.index;
 
             if (hovered) surface_fill(s, D2D1::RectF(0, y, width, y + kRowH), t.hover_bg);
             draw_icon(s, col.icon_x, y + kRowH / 2, dir, hidden ? 0.5f : 1.0f);
@@ -201,19 +181,12 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     FileList* fl = from_hwnd(hwnd);
     switch (msg) {
     case WM_NCCREATE:
-        fl = new FileList();
-        surface_init(fl->surface, hwnd);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)fl);
+        control_create_state<FileList>(hwnd);
         break;
     case WM_CREATE:
-        fl->scrollbar = scrollbar_create(hwnd, ((CREATESTRUCTW*)lp)->hInstance, 1);
-        return fl->scrollbar ? 0 : -1;
+        return scroll_view_init(fl->scroll, hwnd, ((CREATESTRUCTW*)lp)->hInstance) ? 0 : -1;
     case WM_NCDESTROY:
-        if (fl) {
-            surface_release(fl->surface);
-            delete fl;
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-        }
+        control_destroy_state(hwnd, fl);
         break;
 
     case WM_ERASEBKGND:
@@ -226,46 +199,24 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_SIZE:
-        surface_resize(fl->surface);
-        update_scrollbar(fl);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return 0;
     case WM_DPICHANGED_AFTERPARENT:
-        surface_dpi_changed(fl->surface);
-        update_scrollbar(fl);
-        InvalidateRect(hwnd, nullptr, FALSE);
+        control_surface_changed(fl->surface, msg);
+        layout(fl);
         return 0;
 
     case WM_SCROLLBAR_SCROLL:
-        scroll_to(fl, (int)wp);
+        if (scroll_view_scroll_to(fl->scroll, (int)wp)) InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
-    case WM_MOUSEWHEEL: {
-        UINT lines = 3;
-        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
-        int delta = GET_WHEEL_DELTA_WPARAM(wp);   // 120 per notch; less on smooth-scrolling devices
-        int step = (lines == WHEEL_PAGESCROLL) ? view_height(fl) : (int)(lines * kRowH);
-        scroll_to(fl, fl->scroll - delta * step / WHEEL_DELTA);
+    case WM_MOUSEWHEEL:
+        if (scroll_view_wheel(fl->scroll, wp, (int)kRowH)) InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
-    }
 
-    case WM_MOUSEMOVE: {
-        if (!fl->tracking_leave) {
-            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
-            fl->tracking_leave = TrackMouseEvent(&tme);
-        }
-        int row = hit_test(fl, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
-        if (row != fl->hover) {
-            fl->hover = row;
+    case WM_MOUSEMOVE:
+        if (hover_item_move(fl->hover, hwnd, hit_test(fl, GET_X_LPARAM(lp), GET_Y_LPARAM(lp))))
             InvalidateRect(hwnd, nullptr, FALSE);
-        }
         return 0;
-    }
     case WM_MOUSELEAVE:
-        fl->tracking_leave = false;
-        if (fl->hover != -1) {
-            fl->hover = -1;
-            InvalidateRect(hwnd, nullptr, FALSE);
-        }
+        if (hover_item_leave(fl->hover)) InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     case WM_LBUTTONDOWN:
         SetFocus(hwnd);
@@ -283,18 +234,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 HWND file_list_create(HWND parent, HINSTANCE inst, int control_id) {
     if (!init_shared()) return nullptr;
-    static bool registered = false;
-    if (!registered) {
-        WNDCLASSEXW wc = {};
-        wc.cbSize = sizeof(wc);
-        wc.style = CS_DBLCLKS;   // deliver WM_LBUTTONDBLCLK
-        wc.lpfnWndProc = wnd_proc;
-        wc.hInstance = inst;
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.lpszClassName = kClassName;
-        if (!RegisterClassExW(&wc)) return nullptr;
-        registered = true;
-    }
+    // CS_DBLCLKS: deliver WM_LBUTTONDBLCLK.
+    if (!control_register_class(inst, kClassName, wnd_proc, CS_DBLCLKS)) return nullptr;
     // WS_CLIPCHILDREN: our drawing must not cover the scrollbar child.
     return CreateWindowExW(0, kClassName, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN,
                            0, 0, 0, 0, parent, (HMENU)(INT_PTR)control_id, inst, nullptr);
@@ -310,8 +251,8 @@ void file_list_set_model(HWND list, const FolderModel* model) {
 void file_list_model_changed(HWND list, bool reset_scroll) {
     FileList* fl = from_hwnd(list);
     if (!fl) return;
-    if (reset_scroll) fl->scroll = 0;
-    fl->hover = -1;
-    update_scrollbar(fl);
+    if (reset_scroll) fl->scroll.pos = 0;
+    hover_item_reset(fl->hover);
+    layout(fl);
     InvalidateRect(list, nullptr, FALSE);
 }

@@ -2,6 +2,7 @@
 
 #include <windowsx.h>
 
+#include "ui/control.h"
 #include "ui/d2d.h"
 #include "ui/theme.h"
 
@@ -24,7 +25,7 @@ struct Button {
     bool focus_visible = false;     // show a focus ring (only after keyboard use, like Windows)
 };
 
-Button* from_hwnd(HWND hwnd) { return (Button*)GetWindowLongPtrW(hwnd, GWLP_USERDATA); }
+Button* from_hwnd(HWND hwnd) { return control_state<Button>(hwnd); }
 
 void click(HWND hwnd) {
     SendMessageW(GetParent(hwnd), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(hwnd), BN_CLICKED), (LPARAM)hwnd);
@@ -81,16 +82,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Button* b = from_hwnd(hwnd);
     switch (msg) {
     case WM_NCCREATE:
-        b = new Button();
-        surface_init(b->surface, hwnd);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)b);
+        control_create_state<Button>(hwnd);
         break;
     case WM_NCDESTROY:
-        if (b) {
-            surface_release(b->surface);
-            delete b;
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-        }
+        control_destroy_state(hwnd, b);
         break;
 
     case WM_ERASEBKGND:
@@ -103,12 +98,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_SIZE:
-        surface_resize(b->surface);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return 0;
     case WM_DPICHANGED_AFTERPARENT:
-        surface_dpi_changed(b->surface);
-        InvalidateRect(hwnd, nullptr, FALSE);
+        control_surface_changed(b->surface, msg);
         return 0;
     case WM_ENABLE:
         if (!wp) b->hover = b->pressed = false;
@@ -116,10 +107,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
 
     case WM_MOUSEMOVE:
-        if (!b->tracking_leave) {
-            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
-            b->tracking_leave = TrackMouseEvent(&tme);
-        }
+        control_track_mouse_leave(hwnd, b->tracking_leave);
         if (b->pressed) {                  // while pressed, hover = "release here would click"
             bool inside = point_inside(hwnd, lp);
             if (inside != b->hover) { b->hover = inside; InvalidateRect(hwnd, nullptr, FALSE); }
@@ -178,19 +166,12 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 HWND button_create(HWND parent, HINSTANCE inst, int control_id, wchar_t glyph, wchar_t checked_glyph) {
-    static bool registered = false;
-    if (!registered) {
+    if (!g_icon_format) {
         if (!d2d_init()) return nullptr;
         g_icon_format = d2d_icon_format(kGlyphDip);
-        WNDCLASSEXW wc = {};
-        wc.cbSize = sizeof(wc);
-        wc.lpfnWndProc = wnd_proc;
-        wc.hInstance = inst;
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.lpszClassName = kClassName;
-        if (!RegisterClassExW(&wc)) return nullptr;
-        registered = true;
+        if (!g_icon_format) return nullptr;
     }
+    if (!control_register_class(inst, kClassName, wnd_proc)) return nullptr;
     HWND hwnd = CreateWindowExW(0, kClassName, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 0, 0, parent,
                                 (HMENU)(INT_PTR)control_id, inst, nullptr);
     if (Button* b = hwnd ? from_hwnd(hwnd) : nullptr) {

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "ui/control.h"
 #include "ui/d2d.h"
 #include "ui/theme.h"
 
@@ -29,7 +30,7 @@ struct Scrollbar {
     float page_target = 0;     // DIPs: where the track was pressed
 };
 
-Scrollbar* from_hwnd(HWND hwnd) { return (Scrollbar*)GetWindowLongPtrW(hwnd, GWLP_USERDATA); }
+Scrollbar* from_hwnd(HWND hwnd) { return control_state<Scrollbar>(hwnd); }
 
 struct Geometry {
     float track_top, track_len, thumb_top, thumb_len;
@@ -86,16 +87,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Scrollbar* sb = from_hwnd(hwnd);
     switch (msg) {
     case WM_NCCREATE:
-        sb = new Scrollbar();
-        surface_init(sb->surface, hwnd);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)sb);
+        control_create_state<Scrollbar>(hwnd);
         break;
     case WM_NCDESTROY:
-        if (sb) {
-            surface_release(sb->surface);
-            delete sb;
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-        }
+        control_destroy_state(hwnd, sb);
         break;
 
     case WM_ERASEBKGND:
@@ -108,19 +103,12 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_SIZE:
-        surface_resize(sb->surface);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return 0;
     case WM_DPICHANGED_AFTERPARENT:
-        surface_dpi_changed(sb->surface);
-        InvalidateRect(hwnd, nullptr, FALSE);
+        control_surface_changed(sb->surface, msg);
         return 0;
 
     case WM_MOUSEMOVE: {
-        if (!sb->tracking_leave) {
-            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
-            sb->tracking_leave = TrackMouseEvent(&tme);
-        }
+        control_track_mouse_leave(hwnd, sb->tracking_leave);
         if (!sb->hover) {
             sb->hover = true;
             InvalidateRect(hwnd, nullptr, FALSE);
@@ -178,17 +166,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 HWND scrollbar_create(HWND parent, HINSTANCE inst, int control_id) {
-    static bool registered = false;
-    if (!registered) {
-        WNDCLASSEXW wc = {};
-        wc.cbSize = sizeof(wc);
-        wc.lpfnWndProc = wnd_proc;
-        wc.hInstance = inst;
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.lpszClassName = kClassName;
-        if (!RegisterClassExW(&wc)) return nullptr;
-        registered = true;
-    }
+    if (!control_register_class(inst, kClassName, wnd_proc)) return nullptr;
     return CreateWindowExW(0, kClassName, L"", WS_CHILD, 0, 0, 0, 0, parent,
                            (HMENU)(INT_PTR)control_id, inst, nullptr);
 }

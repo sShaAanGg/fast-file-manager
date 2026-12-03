@@ -107,6 +107,6 @@ the resolved path for the session.
 | Startup | `app_run`: load pins, read distros from the registry (no distro is booted), create the main window, start the loader, navigate to the start folder |
 | Pin / unpin | ☆ button or right-click → *Unpin* (`popup_menu_show` runs its own modal loop) → `PinnedFolders` changes → `pins_save` (temp file, then replace) → sidebar rebuilt |
 | Painting | every custom control draws through `D2DSurface` in device-independent pixels with colors from `theme()`; a lost GPU device is recreated on the next paint |
-| Scrolling | the list or sidebar owns the scroll position; its `scrollbar` child only displays it and requests changes (`WM_SCROLLBAR_SCROLL`) |
+| Scrolling | the list or sidebar owns the scroll position (a `ScrollView`, `ui/scroll_view`); its `scrollbar` child only displays it and requests changes (`WM_SCROLLBAR_SCROLL`) |
 | Theme change | Windows broadcasts `WM_SETTINGCHANGE "ImmersiveColorSet"` → `theme_reload` → title bar and every control repaint |
 | Shutdown | `WM_DESTROY` → `loader_stop` (cancel, wait up to 500 ms, abandon a thread stuck in a system call) → message loop ends |

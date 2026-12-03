@@ -4,7 +4,9 @@
 
 #include <algorithm>
 
+#include "ui/control.h"
 #include "ui/d2d.h"
+#include "ui/scroll_view.h"
 #include "ui/scrollbar.h"
 #include "ui/theme.h"
 
@@ -36,14 +38,12 @@ struct Shared {
 
 struct Sidebar {
     D2DSurface surface;
-    HWND scrollbar = nullptr;
+    ScrollView scroll;
     const SidebarModel* model = nullptr;
-    int scroll = 0;            // DIPs
-    int hover = -1;
-    bool tracking_leave = false;
+    HoverItem hover;           // item under the mouse (never a heading)
 };
 
-Sidebar* from_hwnd(HWND hwnd) { return (Sidebar*)GetWindowLongPtrW(hwnd, GWLP_USERDATA); }
+Sidebar* from_hwnd(HWND hwnd) { return control_state<Sidebar>(hwnd); }
 
 bool init_shared() {
     if (g.text) return true;
@@ -66,12 +66,10 @@ int content_height(const Sidebar* sb) {
 }
 
 int view_height(const Sidebar* sb) { return (int)surface_size_dip(sb->surface).height; }
-int max_scroll(const Sidebar* sb) { return std::max(0, content_height(sb) - view_height(sb)); }
-bool scrollbar_needed(const Sidebar* sb) { return content_height(sb) > view_height(sb); }
 
 // Item at a client point (pixels), or -1. Headings aren't hit.
 int hit_test(const Sidebar* sb, int y_px) {
-    float y = surface_dip(sb->surface, y_px) + sb->scroll - kTopPad;
+    float y = surface_dip(sb->surface, y_px) + sb->scroll.pos - kTopPad;
     for (size_t i = 0; i < item_count(sb); i++) {
         const SidebarItem& it = sb->model->items[i];
         float h = item_height(it);
@@ -81,21 +79,9 @@ int hit_test(const Sidebar* sb, int y_px) {
     return -1;
 }
 
-void update_scrollbar(Sidebar* sb) {
-    sb->scroll = std::clamp(sb->scroll, 0, max_scroll(sb));
-    RECT rc;
-    GetClientRect(sb->surface.hwnd, &rc);
-    const int w = surface_px(sb->surface, kScrollbarWidthDip);
-    SetWindowPos(sb->scrollbar, nullptr, rc.right - w, 0, w, rc.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
-    scrollbar_set(sb->scrollbar, content_height(sb), view_height(sb), sb->scroll);
-}
-
-void scroll_to(Sidebar* sb, int y) {
-    y = std::clamp(y, 0, max_scroll(sb));
-    if (y == sb->scroll) return;
-    sb->scroll = y;
-    scrollbar_set(sb->scrollbar, content_height(sb), view_height(sb), sb->scroll);
-    InvalidateRect(sb->surface.hwnd, nullptr, FALSE);
+// The items or the window size changed: re-measure and keep the scrollbar in step.
+void layout(Sidebar* sb) {
+    scroll_view_layout(sb->scroll, sb->surface, content_height(sb), view_height(sb), 0);
 }
 
 wchar_t icon_for(SidebarItemKind kind) {
@@ -114,8 +100,8 @@ void paint(Sidebar* sb) {
     s.rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);   // icons (see ui/button)
 
     const D2D1_SIZE_F size = surface_size_dip(s);
-    const float right = size.width - (scrollbar_needed(sb) ? kScrollbarWidthDip : 0.0f);
-    float y = kTopPad - (float)sb->scroll;
+    const float right = size.width - (scroll_view_needed(sb->scroll) ? kScrollbarWidthDip : 0.0f);
+    float y = kTopPad - (float)sb->scroll.pos;
     for (size_t i = 0; i < item_count(sb) && y < size.height; i++) {
         const SidebarItem& it = sb->model->items[i];
         const float h = item_height(it);
@@ -124,7 +110,7 @@ void paint(Sidebar* sb) {
                 surface_text(s, it.label, g.heading, D2D1::RectF(kPadX + 6, y, right - kPadX, y + h - 4), t.text_dim);
             } else {
                 const bool current = sb->model->current == (int)i;
-                const bool hovered = sb->hover == (int)i;
+                const bool hovered = sb->hover.index == (int)i;
                 const float indent = it.indent * kIndent;
                 const D2D1_RECT_F row = D2D1::RectF(kPadX, y + 1, right - kPadX, y + h - 1);
                 if (current || hovered)
@@ -147,19 +133,12 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Sidebar* sb = from_hwnd(hwnd);
     switch (msg) {
     case WM_NCCREATE:
-        sb = new Sidebar();
-        surface_init(sb->surface, hwnd);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)sb);
+        control_create_state<Sidebar>(hwnd);
         break;
     case WM_CREATE:
-        sb->scrollbar = scrollbar_create(hwnd, ((CREATESTRUCTW*)lp)->hInstance, 1);
-        return sb->scrollbar ? 0 : -1;
+        return scroll_view_init(sb->scroll, hwnd, ((CREATESTRUCTW*)lp)->hInstance) ? 0 : -1;
     case WM_NCDESTROY:
-        if (sb) {
-            surface_release(sb->surface);
-            delete sb;
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-        }
+        control_destroy_state(hwnd, sb);
         break;
 
     case WM_ERASEBKGND:
@@ -172,41 +151,23 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_SIZE:
-        surface_resize(sb->surface);
-        update_scrollbar(sb);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return 0;
     case WM_DPICHANGED_AFTERPARENT:
-        surface_dpi_changed(sb->surface);
-        update_scrollbar(sb);
-        InvalidateRect(hwnd, nullptr, FALSE);
+        control_surface_changed(sb->surface, msg);
+        layout(sb);
         return 0;
 
     case WM_SCROLLBAR_SCROLL:
-        scroll_to(sb, (int)wp);
+        if (scroll_view_scroll_to(sb->scroll, (int)wp)) InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     case WM_MOUSEWHEEL:
-        scroll_to(sb, sb->scroll - GET_WHEEL_DELTA_WPARAM(wp) * (int)(3 * kItemH) / WHEEL_DELTA);
+        if (scroll_view_wheel(sb->scroll, wp, (int)kItemH)) InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
 
-    case WM_MOUSEMOVE: {
-        if (!sb->tracking_leave) {
-            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
-            sb->tracking_leave = TrackMouseEvent(&tme);
-        }
-        int item = hit_test(sb, GET_Y_LPARAM(lp));
-        if (item != sb->hover) {
-            sb->hover = item;
-            InvalidateRect(hwnd, nullptr, FALSE);
-        }
+    case WM_MOUSEMOVE:
+        if (hover_item_move(sb->hover, hwnd, hit_test(sb, GET_Y_LPARAM(lp)))) InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
-    }
     case WM_MOUSELEAVE:
-        sb->tracking_leave = false;
-        if (sb->hover != -1) {
-            sb->hover = -1;
-            InvalidateRect(hwnd, nullptr, FALSE);
-        }
+        if (hover_item_leave(sb->hover)) InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     case WM_LBUTTONUP: {   // single click opens, like Explorer's navigation pane
         int item = hit_test(sb, GET_Y_LPARAM(lp));
@@ -229,18 +190,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 HWND sidebar_create(HWND parent, HINSTANCE inst, int control_id) {
-    if (!init_shared()) return nullptr;
-    static bool registered = false;
-    if (!registered) {
-        WNDCLASSEXW wc = {};
-        wc.cbSize = sizeof(wc);
-        wc.lpfnWndProc = wnd_proc;
-        wc.hInstance = inst;
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.lpszClassName = kClassName;
-        if (!RegisterClassExW(&wc)) return nullptr;
-        registered = true;
-    }
+    if (!init_shared() || !control_register_class(inst, kClassName, wnd_proc)) return nullptr;
     return CreateWindowExW(0, kClassName, L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, 0, 0, parent,
                            (HMENU)(INT_PTR)control_id, inst, nullptr);
 }
@@ -255,7 +205,7 @@ void sidebar_set_model(HWND hwnd, const SidebarModel* model) {
 void sidebar_model_changed(HWND hwnd) {
     Sidebar* sb = from_hwnd(hwnd);
     if (!sb) return;
-    sb->hover = -1;
-    update_scrollbar(sb);
+    hover_item_reset(sb->hover);
+    layout(sb);
     InvalidateRect(hwnd, nullptr, FALSE);
 }

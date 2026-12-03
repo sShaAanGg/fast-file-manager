@@ -169,10 +169,12 @@ fast-file-manager/
 │   │   └── wsl.*            WSL distros from the registry; home folder from /etc/passwd
 │   └── ui/                  custom Direct2D controls (decisions 0004, 0005)
 │       ├── button.*         icon button: hover / pressed / disabled / checked
+│       ├── control.*        shared control plumbing: class registration, state, hover tracking
 │       ├── d2d.*            shared Direct2D/DirectWrite setup, D2DSurface helper
 │       ├── file_list.*      the file list
 │       ├── main_window.*    main window: toolbar, address bar, status line, shortcuts
 │       ├── popup_menu.*     context menu (dark-aware)
+│       ├── scroll_view.*    vertical scrolling for the file list and sidebar (owns the position)
 │       ├── scrollbar.*      slim scrollbar that widens on hover
 │       ├── sidebar.*        pinned folders and WSL distros
 │       └── theme.*          light / dark / high-contrast palettes, following Windows
