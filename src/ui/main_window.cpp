@@ -272,6 +272,21 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_FILELIST_ACTIVATE:
         mw->listener->on_activate_row((size_t)wp);
         return 0;
+    case WM_FILELIST_CLICK:
+        mw->listener->on_list_click((int)(INT_PTR)wp, (lp & MK_CONTROL) != 0, (lp & MK_SHIFT) != 0);
+        return 0;
+    case WM_FILELIST_SELECT_ALL:
+        mw->listener->on_select_all();
+        return 0;
+    case WM_FILELIST_MOVE:
+        mw->listener->on_list_move((size_t)wp, (lp & MK_CONTROL) != 0, (lp & MK_SHIFT) != 0);
+        return 0;
+    case WM_FILELIST_SPACE:
+        mw->listener->on_list_space(wp != 0);
+        return 0;
+    case WM_FILELIST_TYPE:
+        mw->listener->on_list_type((wchar_t)wp, (uint32_t)lp);
+        return 0;
     case WM_APPCOMMAND:   // mouse side buttons and keyboard browser keys
         switch (GET_APPCOMMAND_LPARAM(lp)) {
         case APPCOMMAND_BROWSER_BACKWARD: mw->listener->on_back(); return TRUE;
@@ -378,6 +393,10 @@ bool main_window_pretranslate(HWND main, MSG* msg) {
 
 void main_window_sidebar_changed(HWND main) {
     if (MainWindow* mw = from_hwnd(main)) sidebar_model_changed(mw->sidebar);
+}
+
+void main_window_selection_changed(HWND main, bool reveal_focus) {
+    if (MainWindow* mw = from_hwnd(main)) file_list_selection_changed(mw->list, reveal_focus);
 }
 
 void main_window_model_changed(HWND main, bool new_folder) {

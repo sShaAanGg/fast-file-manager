@@ -18,6 +18,9 @@ struct Palette {
     uint32_t separator;          // thin lines (under the column header)
     uint32_t hover_bg;           // list row under the mouse
     uint32_t hover_text;         // text/glyphs on a hover or pressed background (differs only in high contrast)
+    uint32_t select_bg;          // selected list row
+    uint32_t select_hover_bg;    // selected row under the mouse
+    uint32_t select_text;        // text on a selected row (differs only in high contrast)
     uint32_t accent;             // accent color: pinned star, focus borders
 
     uint32_t edit_bg;            // address box

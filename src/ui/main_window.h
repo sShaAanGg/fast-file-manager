@@ -23,6 +23,11 @@ struct MainWindowListener {
     virtual void on_sidebar_activate(size_t item) = 0;              // sidebar item clicked
     virtual void on_sidebar_unpin(size_t item) = 0;                 // "Unpin" chosen on a pinned item
     virtual void on_activate_row(size_t index) = 0;                 // row double-clicked
+    virtual void on_list_click(int row, bool ctrl, bool shift) = 0; // row clicked (-1: empty space)
+    virtual void on_select_all() = 0;                               // Ctrl+A in the list
+    virtual void on_list_move(size_t row, bool ctrl, bool shift) = 0; // arrows, PgUp/PgDn, Home/End
+    virtual void on_list_space(bool ctrl) = 0;                      // Space / Ctrl+Space
+    virtual void on_list_type(wchar_t ch, uint32_t time_ms) = 0;    // a letter typed (type-to-find)
     virtual void on_app_message(UINT msg, WPARAM wp, LPARAM lp) = 0; // WM_APP..0xBFFF (e.g. loader results)
     virtual void on_timer(UINT_PTR id) = 0;
     virtual void on_closing() = 0;                                  // window is being destroyed
@@ -39,6 +44,8 @@ HWND main_window_create(HINSTANCE inst, MainWindowListener* listener, const Fold
 bool main_window_pretranslate(HWND main, MSG* msg);
 
 void main_window_model_changed(HWND main, bool new_folder);
+// Only the selection or focus changed. `reveal_focus`: scroll the focused row into view.
+void main_window_selection_changed(HWND main, bool reveal_focus);
 void main_window_sidebar_changed(HWND main);
 void main_window_set_address(HWND main, const std::wstring& path);
 void main_window_set_nav_state(HWND main, bool can_back, bool can_forward, bool can_up);

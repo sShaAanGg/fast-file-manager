@@ -10,7 +10,8 @@ namespace {
 const Palette kLight = {
     .dark = 0, .high_contrast = 0,
     .window_bg = 0xFFFFFF, .text = 0x1A1A1A, .text_dim = 0x6B6B6B, .separator = 0xE5E5E5,
-    .hover_bg = 0xE5F3FF, .hover_text = 0x1A1A1A, .accent = 0x005FB8,
+    .hover_bg = 0xE5F3FF, .hover_text = 0x1A1A1A,
+    .select_bg = 0xCCE8FF, .select_hover_bg = 0xB8DEFF, .select_text = 0x1A1A1A, .accent = 0x005FB8,
     .edit_bg = 0xFFFFFF, .edit_text = 0x1A1A1A, .edit_border = 0xD1D1D1,
     .button_hover_bg = 0xF0F0F0, .button_pressed_bg = 0xE3E3E3,
     .button_glyph = 0x1A1A1A, .button_glyph_disabled = 0xA8A8A8, .focus_ring = 0x1A1A1A,
@@ -21,7 +22,8 @@ const Palette kLight = {
 const Palette kDark = {
     .dark = 1, .high_contrast = 0,
     .window_bg = 0x191919, .text = 0xF0F0F0, .text_dim = 0x9E9E9E, .separator = 0x333333,
-    .hover_bg = 0x2D2D2D, .hover_text = 0xF0F0F0, .accent = 0x60CDFF,
+    .hover_bg = 0x2D2D2D, .hover_text = 0xF0F0F0,
+    .select_bg = 0x3D3D3D, .select_hover_bg = 0x474747, .select_text = 0xF0F0F0, .accent = 0x60CDFF,
     .edit_bg = 0x2B2B2B, .edit_text = 0xF0F0F0, .edit_border = 0x3F3F3F,
     .button_hover_bg = 0x2D2D2D, .button_pressed_bg = 0x383838,
     .button_glyph = 0xF0F0F0, .button_glyph_disabled = 0x5C5C5C, .focus_ring = 0xF0F0F0,
@@ -41,7 +43,8 @@ Palette high_contrast_palette() {
     return Palette{
         .dark = 0, .high_contrast = 1,
         .window_bg = window, .text = text, .text_dim = gray, .separator = text,
-        .hover_bg = highlight, .hover_text = highlight_text, .accent = highlight,
+        .hover_bg = highlight, .hover_text = highlight_text,
+        .select_bg = highlight, .select_hover_bg = highlight, .select_text = highlight_text, .accent = highlight,
         .edit_bg = window, .edit_text = text, .edit_border = text,
         .button_hover_bg = highlight, .button_pressed_bg = highlight,
         .button_glyph = text, .button_glyph_disabled = gray, .focus_ring = text,

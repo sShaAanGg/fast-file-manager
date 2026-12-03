@@ -34,12 +34,16 @@ struct App final : MainWindowListener {
     Places places;
     Loader* loader = nullptr;
     std::wstring status;   // the status line; sync_screen() shows it
+    std::wstring timing;   // how long the folder shown took to list and sort
+    TypeAhead typed;       // letters typed in the list (type-to-find)
 
     void load(const LoadRequest& request);
     void navigate(const std::wstring& raw_path, NavKind kind);
     void apply(FolderLoad* load);
     void reload_distros();
     void save_pins();
+    std::wstring folder_status() const;
+    void selection_changed(bool reveal_focus);
     void sync_screen(bool update_address);
 
     // MainWindowListener
@@ -52,6 +56,11 @@ struct App final : MainWindowListener {
     void on_sidebar_activate(size_t item) override;
     void on_sidebar_unpin(size_t item) override;
     void on_activate_row(size_t index) override;
+    void on_list_click(int row, bool ctrl, bool shift) override;
+    void on_select_all() override;
+    void on_list_move(size_t row, bool ctrl, bool shift) override;
+    void on_list_space(bool ctrl) override;
+    void on_list_type(wchar_t ch, uint32_t time_ms) override;
     void on_app_message(UINT msg, WPARAM wp, LPARAM lp) override;
     void on_timer(UINT_PTR id) override;
     void on_closing() override;
@@ -85,10 +94,10 @@ void App::apply(FolderLoad* raw) {
     if (o.list_changed) main_window_model_changed(main, o.new_folder);
 
     if (o.kind == NavOutcome::Loaded) {
-        wchar_t timing[96];
-        swprintf(timing, 96, L"    listed in %.1f ms, sorted in %.1f ms", load->list_ms, load->sort_ms);
-        const size_t n = nav.model.entries.size();
-        status = format_count(n) + (n == 1 ? L" item" : L" items") + timing;
+        wchar_t buf[96];
+        swprintf(buf, 96, L"listed in %.1f ms, sorted in %.1f ms", load->list_ms, load->sort_ms);
+        timing = buf;
+        status = folder_status();
         sync_screen(true);
         return;
     }
@@ -112,6 +121,21 @@ void App::reload_distros() {
         fresh.push_back(d);
     }
     places_set_distros(places, std::move(fresh));
+}
+
+// "19,327 items    3 selected    listed in 8.0 ms, sorted in 91.2 ms"
+std::wstring App::folder_status() const {
+    const size_t n = nav.model.entries.size(), selected = nav.model.selection.count;
+    std::wstring s = format_count(n) + (n == 1 ? L" item" : L" items");
+    if (selected) s += L"    " + format_count(selected) + L" selected";
+    if (!timing.empty()) s += L"    " + timing;
+    return s;
+}
+
+void App::selection_changed(bool reveal_focus) {
+    main_window_selection_changed(main, reveal_focus);
+    status = folder_status();
+    sync_screen(false);
 }
 
 void App::save_pins() {
@@ -205,6 +229,41 @@ void App::on_activate_row(size_t index) {
     }
     status = L"Opening files comes in a later milestone.";
     sync_screen(false);
+}
+
+void App::on_list_click(int row, bool ctrl, bool shift) {
+    if (nav.model.state != FolderState::Loaded) return;
+    selection_click_with_keys(nav.model.selection, row, ctrl, shift);
+    selection_changed(true);
+}
+
+void App::on_select_all() {
+    if (nav.model.state != FolderState::Loaded) return;
+    selection_select_all(nav.model.selection);
+    selection_changed(false);
+}
+
+void App::on_list_move(size_t row, bool ctrl, bool shift) {
+    if (nav.model.state != FolderState::Loaded) return;
+    selection_move(nav.model.selection, row, ctrl, shift);
+    selection_changed(true);
+}
+
+void App::on_list_space(bool ctrl) {
+    if (nav.model.state != FolderState::Loaded) return;
+    selection_space(nav.model.selection, ctrl);
+    selection_changed(true);
+}
+
+void App::on_list_type(wchar_t ch, uint32_t time_ms) {
+    if (nav.model.state != FolderState::Loaded) return;
+    const int row = type_ahead(typed, ch, time_ms, nav.model.entries, nav.model.selection.focus);
+    if (row < 0) {
+        MessageBeep(MB_OK);   // no match, as Explorer does
+        return;
+    }
+    selection_click(nav.model.selection, (size_t)row);
+    selection_changed(true);
 }
 
 void App::on_app_message(UINT msg, WPARAM, LPARAM lp) {

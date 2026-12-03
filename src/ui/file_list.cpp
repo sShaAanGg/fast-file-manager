@@ -40,6 +40,7 @@ struct FileList {
     ScrollView scroll;          // the rows scroll under the fixed header; our own scrollbar (0004)
     const FolderModel* model = nullptr;
     HoverItem hover;            // row under the mouse
+    bool focus_visible = false; // draw the focus rectangle: only after keyboard use, like Windows
 };
 
 FileList* from_hwnd(HWND hwnd) { return control_state<FileList>(hwnd); }
@@ -104,6 +105,33 @@ void layout(FileList* fl) {
     scroll_view_layout(fl->scroll, fl->surface, content_height(fl), view_height(fl), kHeaderH);
 }
 
+// Scrolls as little as possible so `row` is fully visible, or with `center`, puts it in the
+// middle of the view (used when arriving in a folder). Returns true if the view scrolled.
+bool reveal_row(FileList* fl, int row, bool center) {
+    if (row < 0 || row >= row_count(fl)) return false;
+    const int top = row * (int)kRowH, bottom = top + (int)kRowH, page = fl->scroll.page;
+    if (top >= fl->scroll.pos && bottom <= fl->scroll.pos + page) return false;
+    if (center) return scroll_view_scroll_to(fl->scroll, top - (page - (int)kRowH) / 2);
+    return scroll_view_scroll_to(fl->scroll, top < fl->scroll.pos ? top : bottom - page);
+}
+
+// Keys that move the focus, or false for any other key.
+bool nav_key(WPARAM vk, NavKey& key) {
+    switch (vk) {
+    case VK_UP:    key = NavKey::Up; return true;
+    case VK_DOWN:  key = NavKey::Down; return true;
+    case VK_PRIOR: key = NavKey::PageUp; return true;
+    case VK_NEXT:  key = NavKey::PageDown; return true;
+    case VK_HOME:  key = NavKey::Home; return true;
+    case VK_END:   key = NavKey::End; return true;
+    }
+    return false;
+}
+
+LPARAM key_flags() {
+    return (GetKeyState(VK_CONTROL) < 0 ? MK_CONTROL : 0) | (GetKeyState(VK_SHIFT) < 0 ? MK_SHIFT : 0);
+}
+
 // --- Drawing ---------------------------------------------------------------------
 
 void draw_icon(D2DSurface& s, float x, float yc, bool dir, float alpha) {
@@ -151,6 +179,7 @@ void paint(FileList* fl) {
         draw_message(s, L"This folder is empty.", width);
     } else if (rows_visible(fl)) {
         const int n = (int)m->entries.size();
+        const bool focused = fl->focus_visible && GetFocus() == s.hwnd;
         int first = fl->scroll.pos / (int)kRowH;
         float y = kHeaderH + first * kRowH - (float)fl->scroll.pos;
         for (int i = first; i < n && y < size.height; i++, y += kRowH) {
@@ -158,13 +187,24 @@ void paint(FileList* fl) {
             const bool dir = entry_is_dir(e);
             const bool hidden = (e.attrs & FILE_ATTRIBUTE_HIDDEN) != 0;
             const bool hovered = i == fl->hover.index;
+            const bool selected = selection_is_selected(m->selection, (size_t)i);
 
-            if (hovered) surface_fill(s, D2D1::RectF(0, y, width, y + kRowH), t.hover_bg);
+            const D2D1_RECT_F row = D2D1::RectF(0, y, width, y + kRowH);
+            if (selected) surface_fill(s, row, hovered ? t.select_hover_bg : t.select_bg);
+            else if (hovered) surface_fill(s, row, t.hover_bg);
+            if (focused && i == m->selection.focus) {   // inset so the whole outline stays visible
+                s.brush->SetColor(d2d_color(t.focus_ring));
+                s.rt->DrawRectangle(D2D1::RectF(row.left + 1.5f, row.top + 0.5f, row.right - 1.5f, row.bottom - 0.5f),
+                                    s.brush, 1.0f);
+            }
             draw_icon(s, col.icon_x, y + kRowH / 2, dir, hidden ? 0.5f : 1.0f);
 
-            // In high contrast, hovered text must use the highlight-text color; elsewhere hover_text == text.
-            const uint32_t name_color = hovered ? t.hover_text : (hidden ? t.text_dim : t.text);
-            const uint32_t info_color = hovered && t.high_contrast ? t.hover_text : t.text_dim;
+            // High contrast puts text on a highlight background in the highlight-text color;
+            // elsewhere select_text == hover_text == text.
+            const bool lit = selected || hovered;
+            const uint32_t lit_text = selected ? t.select_text : t.hover_text;
+            const uint32_t name_color = lit ? lit_text : (hidden ? t.text_dim : t.text);
+            const uint32_t info_color = lit && t.high_contrast ? lit_text : t.text_dim;
             surface_text(s, e.name, g.text, D2D1::RectF(col.name_x, y, col.name_r, y + kRowH), name_color);
             surface_text(s, format_filetime(e.mtime), g.text, D2D1::RectF(col.date_x, y, col.date_r, y + kRowH), info_color);
             if (!dir)
@@ -218,8 +258,49 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSELEAVE:
         if (hover_item_leave(fl->hover)) InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
-    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDOWN: {
         SetFocus(hwnd);
+        fl->focus_visible = false;
+        const int row = hit_test(fl, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+        SendMessageW(GetParent(hwnd), WM_FILELIST_CLICK, (WPARAM)(INT_PTR)row, (LPARAM)(wp & (MK_CONTROL | MK_SHIFT)));
+        return 0;
+    }
+    case WM_KEYDOWN:
+        // Ctrl or Shift alone (held for a Ctrl/Shift+click, auto-repeating) isn't keyboard navigation.
+        if (!fl->focus_visible && wp != VK_CONTROL && wp != VK_SHIFT) {
+            fl->focus_visible = true;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        if (wp == 'A' && GetKeyState(VK_CONTROL) < 0) {
+            SendMessageW(GetParent(hwnd), WM_FILELIST_SELECT_ALL, 0, 0);
+            return 0;
+        }
+        if (row_count(fl) > 0) {
+            NavKey key;
+            const int focus = fl->model->selection.focus;
+            if (nav_key(wp, key)) {
+                const int page_rows = std::max(1, view_height(fl) / (int)kRowH);
+                const int row = selection_key_target(focus, (size_t)row_count(fl), key, page_rows);
+                SendMessageW(GetParent(hwnd), WM_FILELIST_MOVE, (WPARAM)row, key_flags());
+                return 0;
+            }
+            if (wp == VK_SPACE) {
+                SendMessageW(GetParent(hwnd), WM_FILELIST_SPACE, GetKeyState(VK_CONTROL) < 0, 0);
+                return 0;
+            }
+            if (wp == VK_RETURN && focus >= 0) {
+                SendMessageW(GetParent(hwnd), WM_FILELIST_ACTIVATE, (WPARAM)focus, 0);
+                return 0;
+            }
+        }
+        break;
+    case WM_CHAR:   // type-to-find; control characters (Ctrl+A, Enter...) and Space are keys, above
+        if (wp > L' ' && wp != 0x7F && GetKeyState(VK_CONTROL) >= 0)
+            SendMessageW(GetParent(hwnd), WM_FILELIST_TYPE, wp, (LPARAM)GetMessageTime());
+        return 0;
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+        InvalidateRect(hwnd, nullptr, FALSE);   // the focus rectangle comes and goes
         return 0;
     case WM_LBUTTONDBLCLK: {
         int row = hit_test(fl, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
@@ -254,5 +335,13 @@ void file_list_model_changed(HWND list, bool reset_scroll) {
     if (reset_scroll) fl->scroll.pos = 0;
     hover_item_reset(fl->hover);
     layout(fl);
+    if (reset_scroll && fl->model) reveal_row(fl, fl->model->selection.focus, true);
+    InvalidateRect(list, nullptr, FALSE);
+}
+
+void file_list_selection_changed(HWND list, bool reveal_focus) {
+    FileList* fl = from_hwnd(list);
+    if (!fl) return;
+    if (reveal_focus && fl->model) reveal_row(fl, fl->model->selection.focus, false);
     InvalidateRect(list, nullptr, FALSE);
 }

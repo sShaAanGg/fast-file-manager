@@ -162,9 +162,10 @@ fast-file-manager/
 │   │   ├── dir_list.*       directory listing (FindFirstFileExW), long paths, UNC/WSL
 │   │   └── path.*           normalize / join / parent / compare (drive, UNC and WSL roots)
 │   ├── model/
-│   │   ├── folder_model.*   what's shown: entries, state, back/forward history, sort
+│   │   ├── folder_model.*   what's shown: entries, selection, state, back/forward history, sort
 │   │   ├── navigator.*      navigation rules: load requests, stale results, history (decision 0009)
 │   │   ├── places.*         pins + WSL distros → sidebar; what a sidebar item opens (decision 0009)
+│   │   ├── selection.*      selected rows and focus: clicks, keys, type-to-find, restore by name
 │   │   └── sidebar.*        sidebar data: pinned folders (+ pinned.txt text), WSL entries, current item
 │   ├── platform/
 │   │   ├── known_folders.*  Desktop, Downloads, ... and %APPDATA% via Windows known folders
