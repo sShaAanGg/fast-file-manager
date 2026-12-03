@@ -6,6 +6,7 @@
 #   .\build.ps1 -Config release
 #   .\build.ps1 -Target ffm-bench        # build only one program
 #   .\build.ps1 -Target ffm-bench -Run -- C:\Windows\System32   # build it, then run with arguments
+#   .\build.ps1 -Target ffm-tests -Run   # build and run the unit tests
 #   .\build.ps1 -CompileDb               # write compile_commands.json for clangd (no build)
 #
 # If scripts are blocked by execution policy, run:
@@ -17,7 +18,7 @@
 param(
     [ValidateSet('debug', 'profile', 'release')]
     [string]$Config = 'debug',
-    [ValidateSet('all', 'ffm', 'ffm-bench')]
+    [ValidateSet('all', 'ffm', 'ffm-bench', 'ffm-tests')]
     [string]$Target = 'all',
     [switch]$Run,
     [switch]$CompileDb,
@@ -29,7 +30,7 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 
 if ($Run -and $CompileDb) { throw '-CompileDb only writes compile_commands.json; it does not build, so it cannot -Run.' }
-if ($Run -and $Target -eq 'all') { throw '-Run needs a single program: add -Target ffm or -Target ffm-bench.' }
+if ($Run -and $Target -eq 'all') { throw '-Run needs a single program: add -Target ffm, -Target ffm-bench or -Target ffm-tests.' }
 
 # --- Programs -----------------------------------------------------------------
 # Each program = its entry file + the shared source folders it is allowed to use
@@ -39,6 +40,11 @@ $programs = @(
        Rc = 'src\app\ffm.rc'                                   # embeds the app manifest
        Libs = @('-ld2d1', '-ldwrite', '-lcomctl32', '-lshell32', '-ldwmapi', '-ladvapi32', '-lole32', '-luuid') },
     @{ Name = 'ffm-bench'; Entry = 'tools\bench_list.cpp'; Dirs = @('src\core', 'src\fs'); Gui = $false
+       Rc = $null
+       Libs = @() },
+    # Unit tests (decision 0008): built from the window-free layers only, so it also fails to
+    # build if those layers ever start depending on window code.
+    @{ Name = 'ffm-tests'; Entry = 'tests\unit\test_main.cpp'; Dirs = @('tests\unit', 'src\core', 'src\fs', 'src\model'); Gui = $false
        Rc = $null
        Libs = @() }
 )
@@ -167,4 +173,7 @@ if ($Config -eq 'debug' -and $built.Count -gt 0) {
     }
 }
 
-if ($Run) { & $built[$Target] @RunArgs }
+if ($Run) {
+    & $built[$Target] @RunArgs
+    exit $LASTEXITCODE   # pass the program's exit code on (e.g. failed unit tests -> non-zero)
+}
