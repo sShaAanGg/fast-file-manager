@@ -61,6 +61,15 @@ void selection_click_with_keys(Selection& s, int row, bool ctrl, bool shift) {
     else selection_click(s, (size_t)row);
 }
 
+void selection_context_click(Selection& s, int row) {
+    if (row < 0 || (size_t)row >= s.selected.size()) {
+        selection_clear(s);
+        return;
+    }
+    if (!selection_is_selected(s, (size_t)row)) selection_click(s, (size_t)row);
+    else s.focus = row;
+}
+
 int selection_key_target(int focus, size_t n, NavKey key, int page_rows) {
     if (n == 0) return -1;
     const int last = (int)n - 1;

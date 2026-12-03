@@ -50,6 +50,11 @@ void selection_clear(Selection& s);
 // be dragged; without drag and drop yet, we apply every click on mouse-down.)
 void selection_click_with_keys(Selection& s, int row, bool ctrl, bool shift);
 
+// Right-click (or the menu key) on `row`, before showing its menu, as Explorer does: a row that
+// isn't selected becomes the only selection; a selected row keeps the whole selection, so the
+// menu acts on all of it. -1 (empty space) clears the selection. The row gets the focus.
+void selection_context_click(Selection& s, int row);
+
 // The keys that move the focus in the list.
 enum class NavKey { Up, Down, PageUp, PageDown, Home, End };
 
