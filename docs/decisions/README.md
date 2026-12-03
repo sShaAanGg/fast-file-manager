@@ -14,6 +14,7 @@ if a decision is reversed, a new record supersedes the old one and the old one's
 | [0006](0006-sidebar-pinned-folders-and-wsl.md) | Sidebar with pinned folders and WSL distros | Accepted |
 | [0007](0007-opening-files-and-folders.md) | Open files with their apps on short-lived threads; Open / Open with… menu | Accepted |
 | [0008](0008-tests.md) | Unit tests as a third program; GUI test scripts in the repo | Accepted |
+| [0009](0009-split-app-into-model-modules.md) | Split `app.cpp`: navigation and places as pure `model/` modules that return outcomes | Accepted |
 
 ## Format
 
