@@ -13,10 +13,10 @@ actions through the `MainWindowListener` interface and window messages. Only `ap
 ```mermaid
 %%{init: {"flowchart": {"curve": "linear", "nodeSpacing": 60, "rankSpacing": 60}}}%%
 flowchart TB
-    APP["<b>app/</b><br/>App: owns all state<br/>message loop, pinned.txt"]
+    APP["<b>app/</b><br/>App: coordinates, sync_screen<br/>message loop, pinned.txt"]
     UI["<b>ui/</b><br/>main_window, file_list, sidebar<br/>button, scrollbar, popup_menu, theme"]
     LOADER["<b>app/loader</b><br/>one request slot, latest wins"]
-    MODEL["<b>model/</b><br/>FolderModel, History<br/>sidebar items, pins"]
+    MODEL["<b>model/</b><br/>navigator, places<br/>FolderModel, History, sidebar"]
     PLATFORM["<b>platform/</b><br/>WSL distros, known folders"]
     FS["<b>fs/</b><br/>directory listing, paths"]
     CORE["<b>core/</b><br/>timer, format"]
@@ -40,7 +40,7 @@ flowchart TB
 
 Blue runs on the **UI thread**, amber on the **loader thread**, and grey is plain code called from
 either. For readability the diagram shows only the main dependencies: `app/` also uses `model/` and
-`platform/` directly, the loader calls `model/`'s `sort_entries`, `ui/` uses `core/` for formatting,
+`platform/` directly, the loader uses `model/`'s request/result types and `sort_entries`, `ui/` uses `core/` for formatting,
 and `tools/bench_list` (`ffm-bench.exe`) uses `fs/` and `core/`. The table lists every allowed
 dependency.
 
@@ -48,10 +48,10 @@ dependency.
 |---|---|---|
 | `core/` | nothing | timer, text formatting |
 | `fs/` | core | directory listing, path helpers (no window code) |
-| `model/` | core, fs | what is shown: entries, history, sidebar items, pins (no window code) |
+| `model/` | core, fs | what is shown and the rules for changing it: navigation (`navigator`), pins and WSL distros (`places`), entries, history, sidebar items (no window code; unit-tested) |
 | `platform/` | core | Windows integration: WSL distros, known folders |
 | `ui/` | core, model (read-only) | custom Direct2D controls, theme; draws and handles input |
-| `app/` | everything | owns the state and the loader thread; runs the message loop |
+| `app/` | everything | owns the state, the loader thread and the message loop; coordinates `navigator` and `places` and keeps the window in sync ([0009](decisions/0009-split-app-into-model-modules.md)) |
 
 ## Opening a folder
 
@@ -65,31 +65,36 @@ sequenceDiagram
     actor User
     participant MW as ui/main_window
     participant App as app/App (UI thread)
+    participant Nav as model/navigator
     participant L as app/loader (loader thread)
     participant FS as fs/dir_list
     participant FL as ui/file_list
 
     User->>MW: types a path, presses Enter
     MW->>App: on_navigate_typed(text)
-    App->>App: path_normalize, generation++, start 200 ms timer
-    App->>L: loader_request(path, generation)
+    App->>Nav: navigator_go(text)
+    Nav-->>App: LoadRequest (normalized path, generation++)
+    App->>L: loader_request(request), start 200 ms timer
     Note over L: an older job still running?<br/>CancelSynchronousIo aborts it
     L->>FS: list_directory(path)
     FS-->>L: entries
     L->>L: sort_entries (skipped if superseded)
-    L-->>App: PostMessage(WM_APP_LOAD_RESULT, result)
+    L-->>App: PostMessage(WM_APP_LOAD_RESULT, FolderLoad)
     Note over App,MW: the window keeps handling input<br/>and painting the whole time
-    alt result.generation is stale
+    App->>Nav: navigator_apply(load)
+    Nav-->>App: NavOutcome
+    alt Stale
         App->>App: discard (the user navigated elsewhere)
-    else success
-        App->>App: history_commit, swap entries into FolderModel
+    else Loaded
+        Note over Nav: history_commit,<br/>entries swapped into FolderModel
         App->>FL: file_list_model_changed
         FL->>FL: update scrollbar, repaint (Direct2D)
-        App->>MW: address, title, back/forward/up, pin state, sidebar highlight
-    else error
-        App->>MW: keep the current folder, show the error in the status line
+        App->>MW: sync_screen: address, title, back/forward/up, pin state, sidebar highlight, status
+    else Failed
+        App->>MW: sync_screen: the current folder stays, the error goes in the status line
     end
     opt the timer fires before the result arrives
+        App->>Nav: navigator_loading_timeout
         App->>FL: show "Loading…"
     end
 ```
@@ -97,15 +102,15 @@ sequenceDiagram
 The same path handles every way of navigating (address bar, double-click, back/forward/up, sidebar).
 Clicking a WSL distro's *Home* the first time sends a variant request
 ([0006](decisions/0006-sidebar-pinned-folders-and-wsl.md)): the loader first reads the distro's
-`/etc/passwd` to find the home folder (booting the distro if needed), then lists it, and the app caches
-the resolved path for the session.
+`/etc/passwd` to find the home folder (booting the distro if needed), then lists it. The outcome names
+the distro, and the app tells `places` to remember the resolved path for the session.
 
 ## Other flows, in brief
 
 | Flow | Path through the code |
 |---|---|
 | Startup | `app_run`: load pins, read distros from the registry (no distro is booted), create the main window, start the loader, navigate to the start folder |
-| Pin / unpin | ☆ button or right-click → *Unpin* (`popup_menu_show` runs its own modal loop) → `PinnedFolders` changes → `pins_save` (temp file, then replace) → sidebar rebuilt |
+| Pin / unpin | ☆ button or right-click → *Unpin* (`popup_menu_show` runs its own modal loop) → `places_toggle_pin` / `places_unpin_item` (sidebar rebuilt) → `pins_save` (temp file, then replace) → `sync_screen` |
 | Painting | every custom control draws through `D2DSurface` in device-independent pixels with colors from `theme()`; a lost GPU device is recreated on the next paint |
 | Scrolling | the list or sidebar owns the scroll position (a `ScrollView`, `ui/scroll_view`); its `scrollbar` child only displays it and requests changes (`WM_SCROLLBAR_SCROLL`) |
 | Theme change | Windows broadcasts `WM_SETTINGCHANGE "ImmersiveColorSet"` → `theme_reload` → title bar and every control repaint |

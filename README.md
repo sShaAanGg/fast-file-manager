@@ -151,7 +151,7 @@ fast-file-manager/
 ├── src/
 │   ├── main.cpp             ffm.exe entry point
 │   ├── app/                 wiring: owns the state, threads and message loop
-│   │   ├── app.*            navigation, loader results, sidebar actions, message loop
+│   │   ├── app.*            coordinator: window events → navigator / places → loader, sync_screen
 │   │   ├── loader.*         dedicated folder-loading thread (decision 0002)
 │   │   ├── pins_file.*      read/write %APPDATA%\ffm\pinned.txt (parsing is in model/sidebar)
 │   │   └── ffm.rc, ffm.manifest   per-monitor DPI, long paths, themed controls
@@ -163,6 +163,8 @@ fast-file-manager/
 │   │   └── path.*           normalize / join / parent / compare (drive, UNC and WSL roots)
 │   ├── model/
 │   │   ├── folder_model.*   what's shown: entries, state, back/forward history, sort
+│   │   ├── navigator.*      navigation rules: load requests, stale results, history (decision 0009)
+│   │   ├── places.*         pins + WSL distros → sidebar; what a sidebar item opens (decision 0009)
 │   │   └── sidebar.*        sidebar data: pinned folders (+ pinned.txt text), WSL entries, current item
 │   ├── platform/
 │   │   ├── known_folders.*  Desktop, Downloads, ... and %APPDATA% via Windows known folders
