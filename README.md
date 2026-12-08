@@ -41,8 +41,10 @@ From the project root, in PowerShell:
 
 There are three programs (`ffm.exe`, the file manager; `ffm-bench.exe`, the listing benchmark;
 `ffm-tests.exe`, the unit tests) and three builds (`debug`, `profile`, `release`).
-**[BUILDS.md](BUILDS.md)** explains when to use each one, how to run the unit and GUI tests, how to
-read AddressSanitizer reports, how to debug with lldb, how to profile, and how to fix build problems.
+**[BUILDS.md](BUILDS.md)** explains when to use each one and every `build.ps1` option. How-to guides
+in [docs/guides/](docs/guides/) cover [testing](docs/guides/TESTING.md),
+[debugging](docs/guides/DEBUGGING.md) (AddressSanitizer, lldb) and
+[performance](docs/guides/PERFORMANCE.md) (profiling, benchmarking).
 
 ## Run
 
@@ -93,7 +95,7 @@ Windows light/dark setting and switches live when you change it.
 | `--no-large-fetch` | Don't pass `FIND_FIRST_EX_LARGE_FETCH` |
 
 Sample results (release build, warm cache, median of 10 runs; see
-[BUILDS.md](BUILDS.md#benchmarking) for how to benchmark):
+[Performance](docs/guides/PERFORMANCE.md#benchmarking) for how to benchmark):
 
 | Folder | Entries | Basic + LARGE_FETCH | Standard, no LARGE_FETCH |
 |--------|---------|---------------------|--------------------------|
@@ -144,8 +146,10 @@ included) restore it from the cache. The old version's cache expires on its own 
 | *"running scripts is disabled on this system"* | `powershell -ExecutionPolicy Bypass -File .\build.ps1` |
 | `clang++ not found` | Add llvm-mingw's `bin` to PATH and open a new terminal (see Prerequisites) |
 
-Problems with the built program (missing DLLs, debugger, profiler) are covered in
-[BUILDS.md](BUILDS.md#troubleshooting).
+Problems with the built program are covered in each guide's Troubleshooting section:
+[debugging](docs/guides/DEBUGGING.md#troubleshooting) (missing DLLs, ASan, lldb),
+[performance](docs/guides/PERFORMANCE.md#troubleshooting) (profiler, timings); editor and clangd
+problems in [BUILDS.md](BUILDS.md#troubleshooting).
 
 ## Project layout
 
@@ -155,7 +159,8 @@ fast-file-manager/
 │   └── release.yml          CI on main; build and publish a GitHub release on a version tag
 ├── docs/
 │   ├── ARCHITECTURE.md      modules, threads, and how a folder is loaded (diagrams)
-│   └── decisions/           architecture decision records (0001, 0002, ...)
+│   ├── decisions/           architecture decision records (0001, 0002, ...)
+│   └── guides/              how-to: TESTING, DEBUGGING, PERFORMANCE
 ├── src/
 │   ├── main.cpp             ffm.exe entry point
 │   ├── app/                 wiring: owns the state, threads and message loop
@@ -197,7 +202,7 @@ fast-file-manager/
 │   └── gui/                 scripts that drive the real window; run_all.ps1 runs them all
 ├── tools/
 │   └── bench_list.cpp       ffm-bench.exe entry point
-├── BUILDS.md                using the builds: debugging, profiling, benchmarking
+├── BUILDS.md                the three builds and every build.ps1 option
 ├── build.ps1                build script (debug / profile / release; ffm / ffm-bench / ffm-tests; -CompileDb)
 ├── LICENSE
 └── README.md
