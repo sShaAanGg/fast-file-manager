@@ -111,8 +111,9 @@ There are two kinds ([0008](docs/decisions/0008-tests.md)):
 **Unit tests** (`tests\unit\*.cpp`) check the pure logic in `core`, `fs` and `model`: paths
 (including WSL's case-sensitive names), history, sorting, the sidebar, `pinned.txt` parsing. Each
 failure prints `file:line`, the check and both values, and the exit code is 1 if anything failed.
-Run them before committing changes to those folders; the release workflow also runs them and
-refuses to publish if one fails. The debug build runs them under AddressSanitizer.
+Run them before committing changes to those folders; CI also runs them on every push to `main`,
+and the release workflow refuses to publish if one fails. The debug build runs them under
+AddressSanitizer.
 
 A test is a function in any `tests\unit\*.cpp` file; it registers itself, so there is no list to
 update (re-run `-CompileDb` after adding a file, for clangd):

@@ -116,18 +116,26 @@ Sample results (release build, warm cache, median of 10 runs; see
 
 Later: tabs, thumbnails, search, shell context menu.
 
-## Releases
+## CI and releases
 
-Pushing a version tag builds the release config on GitHub Actions and publishes a GitHub release
-([.github/workflows/release.yml](.github/workflows/release.yml)):
+GitHub Actions ([.github/workflows/release.yml](.github/workflows/release.yml)) builds the release
+config, runs the unit tests and a smoke test on every push to `main`, once a week, and from the
+*Run workflow* button. Those runs publish nothing.
+
+Pushing a version tag does the same and then publishes a GitHub release:
 
 ```powershell
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-The release contains `ffm-<tag>-windows-x64.zip` (`ffm.exe`, `ffm-bench.exe`, README, LICENSE), the bare
-`ffm.exe`, and `SHA256SUMS.txt`. Tags with a hyphen (`v0.2.0-beta.1`) become pre-releases.
+The release contains `ffm-<tag>-windows-x64.zip` (`ffm.exe`, `ffm-bench.exe`, README, LICENSE),
+`ffm-<tag>-windows-x64.exe` (the bare `ffm.exe`), and `SHA256SUMS.txt`. Tags with a hyphen
+(`v0.2.0-beta.1`) become pre-releases.
+
+CI pins its llvm-mingw release in `LLVM_MINGW_VERSION` at the top of the workflow. To upgrade, change
+it and push to `main`: that run downloads the new toolchain once and caches it, and later runs (tags
+included) restore it from the cache. The old version's cache expires on its own after 7 days unused.
 
 ## Setup troubleshooting
 
@@ -144,7 +152,7 @@ Problems with the built program (missing DLLs, debugger, profiler) are covered i
 ```
 fast-file-manager/
 ├── .github/workflows/
-│   └── release.yml          build and publish a GitHub release on a version tag
+│   └── release.yml          CI on main; build and publish a GitHub release on a version tag
 ├── docs/
 │   ├── ARCHITECTURE.md      modules, threads, and how a folder is loaded (diagrams)
 │   └── decisions/           architecture decision records (0001, 0002, ...)
