@@ -13,6 +13,9 @@ on:
   push:
     tags: ['v*']
     branches: ['main']
+    paths-ignore:
+      - '**.md'          # README, BUILDS, docs/guides, decisions
+      - 'docs/**'
   schedule:
     - cron: '0 3 * * 1'  # Weekly scheduled run always runs on the default branch main
   workflow_dispatch:     # a "Run workflow" button in the Actions tab; should be based on main to cache the llvm
